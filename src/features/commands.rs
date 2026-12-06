@@ -1,10 +1,12 @@
 use std::collections::HashMap;
+use std::io::{Read, Write};
 
 use lsp_types::{ExecuteCommandParams, Position, Range, TextEdit, Uri, WorkspaceEdit};
 use serde_json::Value;
 
 use crate::features::apply_edit;
 use crate::lsp::jsonrpc::ResponseError;
+use crate::lsp::transport::Transport;
 use crate::server::context::ServerContext;
 
 fn parse<T: serde::de::DeserializeOwned>(params: Option<Value>) -> Result<T, ResponseError> {
@@ -12,27 +14,28 @@ fn parse<T: serde::de::DeserializeOwned>(params: Option<Value>) -> Result<T, Res
         .map_err(|e| ResponseError::new(crate::lsp::jsonrpc::INVALID_PARAMS, e.to_string()))
 }
 
-pub fn execute_command(
+/// executeCommand factory (PasLS.Command.* equivalent): computes the
+/// WorkspaceEdit for each of the 5 commands x 2 name aliases, sends it to
+/// the client as a `workspace/applyEdit` request (label = command name,
+/// string id `_N`, version `0` / `nil` for Sublime Text LSP), and returns
+/// a null result (PLAN.md §6.4).
+pub fn execute_command<R: Read, W: Write>(
     ctx: &ServerContext,
+    transport: &mut Transport<R, W>,
     params: Option<Value>,
 ) -> Result<Option<Value>, ResponseError> {
     let params: ExecuteCommandParams = parse(params)?;
     let args = params.arguments;
-    let result = match params.command.as_str() {
-        "pasls.invertAssignment" | "pascaloxide.invertAssignment" => {
-            invert_assignment(ctx, &args).map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
-        }
+    let command = params.command.clone();
+    let edit = match params.command.as_str() {
+        "pasls.invertAssignment" | "pascaloxide.invertAssignment" => invert_assignment(ctx, &args)?,
         "pasls.removeUnusedUnits" | "pascaloxide.removeUnusedUnits" => {
-            remove_unused_units(ctx, &args).map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
+            remove_unused_units(ctx, &args)?
         }
-        "pasls.completeCode" | "pascaloxide.completeCode" => {
-            whole_file_current(ctx, &args).map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
-        }
-        "pasls.formatCode" | "pascaloxide.formatCode" => {
-            format_code(ctx, &args).map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
-        }
+        "pasls.completeCode" | "pascaloxide.completeCode" => whole_file_current(ctx, &args)?,
+        "pasls.formatCode" | "pascaloxide.formatCode" => format_code(ctx, &args)?,
         "pasls.removeEmptyMethods" | "pascaloxide.removeEmptyMethods" => {
-            whole_file_current(ctx, &args).map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
+            whole_file_current(ctx, &args)?
         }
         _ => {
             return Err(ResponseError::new(
@@ -41,7 +44,8 @@ pub fn execute_command(
             ));
         }
     };
-    result.map(Some)
+    apply_edit::send_apply_edit(ctx, transport, &command, edit);
+    Ok(None)
 }
 
 fn doc_text<'a>(ctx: &'a ServerContext, uri: &Uri) -> Option<&'a str> {
@@ -168,38 +172,8 @@ fn format_code(ctx: &ServerContext, args: &[Value]) -> Result<WorkspaceEdit, Res
     let uri: Uri = serde_json::from_value(args.first().cloned().unwrap_or(Value::Null))
         .map_err(|e| ResponseError::new(crate::lsp::jsonrpc::INVALID_PARAMS, e.to_string()))?;
     let text = doc_text(ctx, &uri).unwrap_or("").to_string();
-    Ok(apply_edit::whole_file_edit(&uri, &minimal_format(&text)))
-}
-
-fn minimal_format(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut indent = 0usize;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            out.push('\n');
-            continue;
-        }
-        let lower = trimmed.to_lowercase();
-        let dedent = lower.starts_with("end")
-            || lower.starts_with("until")
-            || lower.starts_with("except")
-            || lower.starts_with("finally");
-        if dedent && indent > 0 {
-            indent -= 1;
-        }
-        out.push_str(&"  ".repeat(indent));
-        out.push_str(trimmed);
-        out.push('\n');
-        if lower.starts_with("begin")
-            || lower.starts_with("then")
-            || lower.starts_with("do")
-            || lower.starts_with("repeat")
-            || lower.starts_with("try")
-            || lower.starts_with("case")
-        {
-            indent += 1;
-        }
-    }
-    out
+    Ok(apply_edit::whole_file_edit(
+        &uri,
+        &crate::features::format::minimal_format(&text),
+    ))
 }

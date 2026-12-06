@@ -1,0 +1,4 @@
+program Plain;
+
+begin
+end.

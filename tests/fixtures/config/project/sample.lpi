@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <ProjectOptions>
+    <CompilerOptions>
+      <SearchPaths>
+        <OtherUnitFiles value="src;$(LazarusDir)/lcl/units"/>
+        <IncludeFiles value="inc"/>
+        <SrcPath value="src"/>
+      </SearchPaths>
+    </CompilerOptions>
+    <RequiredPackages>
+      <Item>
+        <PackageName Value="LCL"/>
+      </Item>
+    </RequiredPackages>
+  </ProjectOptions>
+</CONFIG>

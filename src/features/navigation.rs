@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionList, CompletionParams, DocumentHighlight,
     DocumentHighlightKind, DocumentHighlightParams, Hover, HoverContents, HoverParams,
-    MarkupContent, MarkupKind, Position, Range,
+    InsertTextFormat, MarkupContent, MarkupKind, Position, Range,
 };
 use serde_json::Value;
 
@@ -14,13 +16,27 @@ fn parse<T: serde::de::DeserializeOwned>(params: Option<Value>) -> Result<T, Res
         .map_err(|e| ResponseError::new(crate::lsp::jsonrpc::INVALID_PARAMS, e.to_string()))
 }
 
-fn goto_target(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>, ResponseError> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct GotoParams {
-        text_document: lsp_types::TextDocumentIdentifier,
-        position: Position,
-    }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GotoParams {
+    text_document: lsp_types::TextDocumentIdentifier,
+    position: Position,
+}
+
+enum GotoKind {
+    /// FindMainDeclaration: interface / forward declaration.
+    Definition,
+    /// FindDeclaration: first declaration in scan order.
+    Declaration,
+    /// JumpToMethod: dotted `Type.Method` in the implementation section.
+    Implementation,
+}
+
+fn goto_target(
+    ctx: &ServerContext,
+    params: Option<Value>,
+    kind: GotoKind,
+) -> Result<Option<Value>, ResponseError> {
     let params: GotoParams = parse(params)?;
     let uri = params.text_document.uri;
     let Some(doc) = ctx.documents.get(&uri) else {
@@ -37,7 +53,12 @@ fn goto_target(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Valu
     ) else {
         return Ok(None);
     };
-    let Some(loc) = resolver::find_declaration(ctx, &uri, &name) else {
+    let loc = match kind {
+        GotoKind::Definition => resolver::find_main_declaration(ctx, &uri, &name),
+        GotoKind::Declaration => resolver::find_declaration(ctx, &uri, &name),
+        GotoKind::Implementation => resolver::jump_to_method(ctx, &uri, &name),
+    };
+    let Some(loc) = loc else {
         return Ok(None);
     };
     serde_json::to_value(loc)
@@ -49,21 +70,21 @@ pub fn definition(
     ctx: &ServerContext,
     params: Option<Value>,
 ) -> Result<Option<Value>, ResponseError> {
-    goto_target(ctx, params)
+    goto_target(ctx, params, GotoKind::Definition)
 }
 
 pub fn declaration(
     ctx: &ServerContext,
     params: Option<Value>,
 ) -> Result<Option<Value>, ResponseError> {
-    goto_target(ctx, params)
+    goto_target(ctx, params, GotoKind::Declaration)
 }
 
 pub fn implementation(
     ctx: &ServerContext,
     params: Option<Value>,
 ) -> Result<Option<Value>, ResponseError> {
-    goto_target(ctx, params)
+    goto_target(ctx, params, GotoKind::Implementation)
 }
 
 pub fn hover(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>, ResponseError> {
@@ -80,7 +101,20 @@ pub fn hover(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>
     else {
         return Ok(None);
     };
-    let value = format!("```pascal\n{name}\n```");
+    // Smart hint: the declaration's own source text (§6.4).
+    let mut hint = name.clone();
+    let mut docs = String::new();
+    if let Some(hit) = resolver::find_declaration_hit(ctx, &uri, &name)
+        && let Some(text) = resolver::source_text(ctx, &hit.uri)
+    {
+        let start = resolver::position_to_offset(&text, hit.range.start);
+        let end = resolver::position_to_offset(&text, hit.range.end);
+        if let Some(slice) = text.get(start..end) {
+            hint = slice.trim().to_string();
+        }
+        docs = crate::pascal::comments::doc_comments(&text, start);
+    }
+    let value = format!("```pascal\n{hint}\n```\n\n---\n{docs}");
     let result = Hover {
         contents: HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
@@ -192,6 +226,32 @@ const KEYWORDS: &[&str] = &[
     "unit",
 ];
 
+/// §6.3 kind mapping: unit->Module, class/object/helper->Class,
+/// record->Struct, interface->Interface, proc->Method if class member else
+/// Function, property->Property, var->Field if member else Variable,
+/// const->Constant, enum->Enum, enum member->EnumMember, else Keyword.
+fn completion_kind(ident: &resolver::Ident) -> CompletionItemKind {
+    use lsp_types::SymbolKind as SK;
+    if ident.is_unit {
+        return CompletionItemKind::MODULE;
+    }
+    match ident.kind {
+        SK::CLASS => CompletionItemKind::CLASS,
+        SK::STRUCT => CompletionItemKind::STRUCT,
+        SK::INTERFACE => CompletionItemKind::INTERFACE,
+        SK::METHOD => CompletionItemKind::METHOD,
+        SK::FUNCTION => CompletionItemKind::FUNCTION,
+        SK::PROPERTY => CompletionItemKind::PROPERTY,
+        SK::FIELD => CompletionItemKind::FIELD,
+        SK::VARIABLE => CompletionItemKind::VARIABLE,
+        SK::CONSTANT => CompletionItemKind::CONSTANT,
+        SK::ENUM => CompletionItemKind::ENUM,
+        SK::ENUM_MEMBER => CompletionItemKind::ENUM_MEMBER,
+        SK::MODULE => CompletionItemKind::MODULE,
+        _ => CompletionItemKind::KEYWORD,
+    }
+}
+
 pub fn completion(
     ctx: &ServerContext,
     params: Option<Value>,
@@ -202,9 +262,10 @@ pub fn completion(
     let Some(doc) = ctx.documents.get(&uri) else {
         return Ok(None);
     };
-    let Some(tree) = &doc.tree else {
+    if doc.tree.is_none() {
         return Ok(None);
-    };
+    }
+    // Prefix from the identifier start on the current line.
     let line = doc.text.lines().nth(pos.line as usize).unwrap_or("");
     let prefix: String = line
         .chars()
@@ -217,31 +278,48 @@ pub fn completion(
         .chars()
         .rev()
         .collect();
+    let prefix_lower = prefix.to_lowercase();
+    let suffix_overloads = ctx.settings.overload_policy == "Suffix";
     let mut items: Vec<CompletionItem> = Vec::new();
-    let mut push = |name: String, kind: CompletionItemKind, detail: Option<String>| {
+    let mut push = |label: String, kind: CompletionItemKind, detail: Option<String>| {
         let mut item = CompletionItem {
-            label: name.clone(),
+            label: label.clone(),
             kind: Some(kind),
             detail,
             sort_text: Some(format!("{:06}", items.len())),
             ..Default::default()
         };
         if ctx.settings.insert_completions_as_snippets {
-            item.insert_text = Some(name.clone());
-            item.insert_text_format = Some(lsp_types::InsertTextFormat::SNIPPET);
+            item.insert_text = Some(format!("{label}($0)"));
+            item.insert_text_format = Some(InsertTextFormat::SNIPPET);
         }
         items.push(item);
     };
-    for (name, _) in resolver::collect_identifiers(&doc.text, tree) {
-        if name.to_lowercase().starts_with(&prefix.to_lowercase())
-            && name.to_lowercase() != prefix.to_lowercase()
+    // Overload duplicates collapsed: first wins, or Suffix per policy.
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for ident in resolver::gather_idents(ctx, &uri) {
+        if !ident.label.to_lowercase().starts_with(&prefix_lower)
+            || ident.label.eq_ignore_ascii_case(&prefix)
         {
-            push(name, CompletionItemKind::VARIABLE, None);
+            continue;
         }
+        let key = ident.label.to_lowercase();
+        let n = seen.entry(key).or_insert(0);
+        *n += 1;
+        let label = if *n > 1 {
+            if suffix_overloads {
+                format!("{}${}", ident.label, *n - 1)
+            } else {
+                continue;
+            }
+        } else {
+            ident.label.clone()
+        };
+        push(label, completion_kind(&ident), Some(ident.detail));
     }
     if !ctx.settings.ignore_text_completions {
         for kw in KEYWORDS {
-            if kw.starts_with(&prefix.to_lowercase()) {
+            if kw.starts_with(&prefix_lower) {
                 push(kw.to_string(), CompletionItemKind::KEYWORD, None);
             }
         }

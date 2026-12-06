@@ -6,7 +6,7 @@ implementation
 
 function MakeAdder(y: Integer): TFuncOfInt;
 begin
-  Result := 
+  Result :=
     function(x: Integer) : Integer
     begin
       Result := x + y;

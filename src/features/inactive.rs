@@ -18,7 +18,7 @@ pub fn publish_inactive_regions<R: std::io::Read, W: Write>(
     let Some(doc) = ctx.documents.get(uri) else {
         return;
     };
-    let regions: Vec<Value> = directives::compute_inactive_regions(&doc.text)
+    let regions: Vec<Value> = directives::compute_inactive_regions(&doc.text, &ctx.config.defines)
         .iter()
         .map(|r| {
             serde_json::json!({

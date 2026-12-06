@@ -2,7 +2,7 @@ use lsp_types::{DocumentSymbolParams, DocumentSymbolResponse, WorkspaceSymbolPar
 use serde_json::Value;
 
 use crate::lsp::jsonrpc::ResponseError;
-use crate::semantic::symbols;
+use crate::semantic::symbols::{self, SymbolOptions};
 use crate::server::context::ServerContext;
 
 pub fn document_symbol(
@@ -21,10 +21,11 @@ pub fn document_symbol(
     let Some(tree) = &doc.tree else {
         return Ok(None);
     };
+    let opts = SymbolOptions::from_settings(&ctx.settings);
     let response = if ctx.hierarchical_symbols && !ctx.settings.flat_symbol_mode {
-        DocumentSymbolResponse::Nested(symbols::document_symbols(&doc.text, tree))
+        DocumentSymbolResponse::Nested(symbols::document_symbols(&doc.text, tree, &opts))
     } else {
-        DocumentSymbolResponse::Flat(symbols::flat_symbols(&uri, &doc.text, tree))
+        DocumentSymbolResponse::Flat(symbols::flat_symbols(&uri, &doc.text, tree, &opts))
     };
     serde_json::to_value(response)
         .map(Some)
@@ -41,8 +42,11 @@ pub fn workspace_symbol(
     let params: WorkspaceSymbolParams = serde_json::from_value(params.unwrap_or(Value::Null))
         .map_err(|e| ResponseError::new(crate::lsp::jsonrpc::INVALID_PARAMS, e.to_string()))?;
     let query = params.query.to_lowercase();
+    let opts = SymbolOptions::from_settings(&ctx.settings);
     let mut out = Vec::new();
-    for folder in &ctx.workspace_folders {
+    // Non-recursive scan of the effective workspace folders with
+    // scanFilePatterns (PLAN.md §3/§5).
+    for folder in ctx.effective_workspace_folders() {
         let path = std::path::PathBuf::from(folder.path().as_str());
         let Ok(entries) = std::fs::read_dir(&path) else {
             continue;
@@ -67,10 +71,9 @@ pub fn workspace_symbol(
                 continue;
             };
             let (tree, _) = crate::pascal::parse::parse(&text);
-            let uri = format!("file://{}", entry_path.display())
-                .parse::<lsp_types::Uri>()
-                .unwrap_or_else(|_| folder.clone());
-            for sym in symbols::flat_symbols(&uri, &text, &tree) {
+            let uri = crate::semantic::resolver::uri_for_path(&entry_path)
+                .unwrap_or_else(|| folder.clone());
+            for sym in symbols::flat_symbols(&uri, &text, &tree, &opts) {
                 if query.is_empty() || sym.name.to_lowercase().contains(&query) {
                     out.push(sym);
                 }

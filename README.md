@@ -74,15 +74,39 @@ rustup target add wasm32-wasip2
 cargo build --release --target wasm32-wasip2  # pascaloxide.wasm, embedded in the Zed extension
 ```
 
-## Usage
+## CLI
 
 ```sh
 pascaloxide                          # LSP server over stdio (or the WIT channel when wasm-embedded)
-pascaloxide -h                       # print env vars, initialization options with defaults, computed capabilities
 pascaloxide <method> <jsonfile> ...  # replay each method/jsonfile pair once, then enter the loop
-pascaloxide format <file>...         # planned: format files (exfmt-style)
-pascaloxide check <file>...          # planned: syntax check
-pascaloxide lint <file>...           # planned: lint, once the linter lands
+pascaloxide -h | --help              # formatted help (per subcommand: pascaloxide <cmd> --help)
+pascaloxide --info                   # env vars, initializationOptions defaults, computed capabilities
+```
+
+Flags:
+
+- `-h`, `--help` — print formatted help; with a subcommand
+  (`pascaloxide <cmd> --help` or `pascaloxide --help <cmd>`) print per-subcommand
+  help
+- `--info` — print the environment variables consulted (`PP`, `FPCDIR`,
+  `LAZARUSDIR`, `FPCTARGET`, `FPCTARGETCPU`), the initializationOptions
+  defaults, and the computed server capabilities
+
+Subcommands:
+
+| Subcommand | Description |
+| --- | --- |
+| `completions <bash\|zsh\|fish>` | print an embedded shell completion script to stdout |
+| `format <file>...` | print each file minimally formatted to stdout (exit 1 on unreadable files) |
+| `check <file>...` | syntax-check files; errors as `<file>(<line>,<col>) : <msg>` on stderr, exit 1 on errors |
+| `lint <file>...` | lint files — not implemented yet, prints a notice and exits 0 |
+
+Install shell completions:
+
+```sh
+pascaloxide completions bash >> ~/.bashrc                                    # bash
+pascaloxide completions zsh > _pascaloxide                                   # zsh: place in a directory in $fpath
+pascaloxide completions fish > ~/.config/fish/completions/pascaloxide.fish   # fish
 ```
 
 ## Contributing

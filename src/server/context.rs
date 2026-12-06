@@ -26,6 +26,7 @@ impl Document {
 pub struct ServerContext {
     pub documents: HashMap<Uri, Document>,
     pub settings: ServerSettings,
+    pub config: crate::config::ResolvedConfig,
     pub root_uri: Option<Uri>,
     pub workspace_folders: Vec<Uri>,
     pub client_name: String,
@@ -33,4 +34,12 @@ pub struct ServerContext {
     pub initialized: bool,
     pub shutdown_requested: bool,
     pub should_exit: bool,
+}
+
+impl ServerContext {
+    /// Workspace folders minus `excludeWorkspaceFolders` entries
+    /// (substring match on the path, PLAN.md §3).
+    pub fn effective_workspace_folders(&self) -> Vec<Uri> {
+        crate::config::paths::effective_folders(&self.settings, &self.workspace_folders)
+    }
 }

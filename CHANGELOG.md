@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- feat(lsp): stdio LSP scaffold with tree-sitter-pascal parsing, diagnostics and inactive regions
-- feat(lsp): documentSymbol (flat/hierarchical) and workspace/symbol
-- feat(lsp): definition/declaration/implementation, hover, documentHighlight, completion, references, rename/prepareRename
-- feat(lsp): executeCommand commands (both pasls.* and pascaloxide.* aliases), minimal formatCode, invertAssignment, removeUnusedUnits
+- Stdio LSP server with tree-sitter Pascal parsing, diagnostics, and inactive regions
+- Document symbols (flat and hierarchical) and workspace symbol search
+- Definition, declaration, implementation, hover, document highlights, completion, references, and rename
+- Execute commands (both `pasls.*` and `pascaloxide.*` aliases), document formatting, invert assignment, and remove unused units
+- CLI subcommands: `completions` (embedded bash/zsh/fish scripts), `format` (formatted source to stdout), `check` (syntax errors as `<file>(<line>,<col>) : <msg>`, exit 1 on errors), and `lint` (stub)
+- Formatted `-h`/`--help` with per-subcommand help; the env vars / initializationOptions / capabilities dump moved to `--info`
+- `textDocument/signatureHelp` handler (triggers `(`, `)`, `,`), `codeAction`/`inlayHint` stubs, and `workspace/applyEdit` requests sent by executeCommand (document version `0`, `nil` for Sublime Text LSP)
+- Transport: `Content-Type: application/vscode-jsonrpc; charset=utf-8` header and gzip/deflate `Content-Encoding` support
+- Config discovery: env vars, `~/.lazarus`/XDG XML guessing, `.lpi`/`.lpk` parsing with RequiredPkgs BFS, `-Fu`/`-Fi` extraction, platform defines seeding `{$IF}` evaluation
+- Semantic engine: unit cache with uses/include resolution, distinct definition/declaration/implementation, `excludeSymbols`/`overloadPolicy`, completion kind mapping with `name($0)` snippets, hover doc comments
+- `pascaloxide-wasm` binary for wasm32-wasip2 (WASI CLI form; WIT component entry scaffold behind the `wit-entry` feature)
+- Test suites: types/serde absent-vs-null, diagnostics, transport, commands, CLI, config, completion, references

@@ -1,0 +1,4 @@
+program Sample;
+
+begin
+end.

@@ -1,9 +1,11 @@
 pub mod apply_edit;
 pub mod commands;
 pub mod diagnostics;
+pub mod format;
 pub mod general;
 pub mod inactive;
 pub mod navigation;
 pub mod references;
+pub mod signature;
 pub mod symbols_out;
 pub mod sync;

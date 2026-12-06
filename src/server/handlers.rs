@@ -59,7 +59,6 @@ fn handle_request<R: Read, W: Write>(
             "server not initialized",
         ));
     }
-    let _ = transport;
     match method {
         "shutdown" => general::shutdown(ctx),
         "$/cancelRequest" => Ok(None),
@@ -73,10 +72,17 @@ fn handle_request<R: Read, W: Write>(
             crate::features::navigation::document_highlight(ctx, params)
         }
         "textDocument/completion" => crate::features::navigation::completion(ctx, params),
+        "textDocument/signatureHelp" => crate::features::signature::signature_help(ctx, params),
+        // Stub: nil result, capability stays off (PLAN.md §2).
+        "textDocument/codeAction" => Ok(None),
+        // Stub: empty list, capability stays off (PLAN.md §2).
+        "textDocument/inlayHint" => Ok(Some(serde_json::json!([]))),
         "textDocument/references" => crate::features::references::references(ctx, params),
         "textDocument/prepareRename" => crate::features::references::prepare_rename(ctx, params),
         "textDocument/rename" => crate::features::references::rename(ctx, params),
-        "workspace/executeCommand" => crate::features::commands::execute_command(ctx, params),
+        "workspace/executeCommand" => {
+            crate::features::commands::execute_command(ctx, transport, params)
+        }
         _ => Err(ResponseError::new(
             jsonrpc::METHOD_NOT_FOUND,
             format!("method not found: {method}"),

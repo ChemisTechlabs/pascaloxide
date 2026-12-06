@@ -13,10 +13,12 @@ struct OpenBranch {
     region_start: Option<(u32, u32)>,
 }
 
-pub fn compute_inactive_regions(text: &str) -> Vec<InactiveRegion> {
+/// Compute inactive regions, seeded with `initial_defines` (the resolved
+/// config defines: platform defines, fpcdefines.xml, -d/-u switches).
+pub fn compute_inactive_regions(text: &str, initial_defines: &[String]) -> Vec<InactiveRegion> {
     let directives = scan_directives(text);
     let mut regions = Vec::new();
-    let mut defines: Vec<String> = Vec::new();
+    let mut defines: Vec<String> = initial_defines.to_vec();
     let mut stack: Vec<OpenBranch> = Vec::new();
     let mut branch_active = true;
 

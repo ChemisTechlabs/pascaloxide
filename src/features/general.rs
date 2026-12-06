@@ -95,6 +95,8 @@ pub fn initialize(
         .map(|u| u.to_string())
         .unwrap_or_default();
     ctx.settings.expand(&tmpdir, &root);
+    ctx.config =
+        crate::config::discover(&ctx.settings, ctx.root_uri.as_ref(), &ctx.workspace_folders);
     let result = InitializeResult {
         capabilities: capabilities(),
         server_info: Some(ServerInfo {

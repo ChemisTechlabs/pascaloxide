@@ -1,5 +1,98 @@
+//! Symbol extraction (documentSymbol / workspaceSymbol, PLAN.md §5,
+//! PasLS.Symbols.pas equivalent).
+//!
+//! `extract` produces a hierarchical `Decl` tree straight from the parse
+//! tree; `apply_options` applies the `excludeSymbols` filters and the
+//! `overloadPolicy` naming; `document_symbols`/`flat_symbols` render the LSP
+//! shapes. The resolver reuses `extract`/`flatten` for goto and completion.
+
+use std::collections::HashMap;
+
 use lsp_types::{DocumentSymbol, Location, Position, Range, SymbolInformation, SymbolKind, Uri};
 use tree_sitter::{Node, Tree};
+
+use crate::server::settings::ServerSettings;
+
+/// Which part of a unit a declaration lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Interface,
+    Implementation,
+    Other,
+}
+
+/// A single declaration extracted from a parse tree.
+#[derive(Debug, Clone)]
+pub struct Decl {
+    /// Full name text; method implementations are dotted (`TThing.DoIt`).
+    pub name: String,
+    /// Name of the immediate container (class/type name), if any.
+    pub container: Option<String>,
+    pub kind: SymbolKind,
+    /// Whole node range (declSection end-row pulled back one line).
+    pub range: Range,
+    /// Range of the identifier name node within the declaration.
+    pub selection_range: Range,
+    pub children: Vec<Decl>,
+    /// Grammar node kind ("declType", "declProc", "declSection", ...).
+    pub node_kind: &'static str,
+    pub section: Section,
+    /// `forward` / `external` procedure declaration.
+    pub is_forward: bool,
+    /// Declared inside a class/interface body.
+    pub in_class: bool,
+    /// declType whose type is a class/object/helper definition.
+    pub is_class_def: bool,
+}
+
+/// Filtering/naming options derived from settings (`excludeSymbols`,
+/// `overloadPolicy`).
+#[derive(Debug, Clone, Default)]
+pub struct SymbolOptions {
+    pub exclude_symbols: Vec<String>,
+    pub overload_policy: String,
+}
+
+impl SymbolOptions {
+    pub fn from_settings(settings: &ServerSettings) -> Self {
+        Self {
+            exclude_symbols: settings.exclude_symbols.clone(),
+            overload_policy: settings.overload_policy.clone(),
+        }
+    }
+
+    /// Valid excludeSymbols keys (PLAN.md §3).
+    pub const VALID_KEYS: [&'static str; 7] = [
+        "sectionContainers",
+        "interfaceMethodDecls",
+        "implClassDefs",
+        "fields",
+        "properties",
+        "constants",
+        "enumMembers",
+    ];
+
+    fn is_excluded(&self, decl: &Decl) -> bool {
+        self.exclude_symbols.iter().any(|key| match key.as_str() {
+            "sectionContainers" => decl.node_kind == "declSection",
+            "interfaceMethodDecls" => {
+                decl.node_kind == "declProc" && decl.section == Section::Interface && decl.in_class
+            }
+            "implClassDefs" => {
+                decl.node_kind == "declType"
+                    && decl.section == Section::Implementation
+                    && decl.is_class_def
+            }
+            "fields" => {
+                decl.node_kind == "declField" || (decl.node_kind == "declVar" && decl.in_class)
+            }
+            "properties" => decl.node_kind == "declProp",
+            "constants" => decl.node_kind == "declConst",
+            "enumMembers" => decl.node_kind == "declEnumValue",
+            _ => false,
+        })
+    }
+}
 
 fn range_of(node: Node) -> Range {
     let start = node.start_position();
@@ -19,51 +112,82 @@ fn range_of(node: Node) -> Range {
     }
 }
 
+fn range_of_point_span(node: Node) -> Range {
+    let start = node.start_position();
+    let end = node.end_position();
+    Range {
+        start: Position {
+            line: start.row as u32,
+            character: start.column as u32,
+        },
+        end: Position {
+            line: end.row as u32,
+            character: end.column as u32,
+        },
+    }
+}
+
 fn node_text<'a>(node: Node, text: &'a str) -> &'a str {
     &text[node.byte_range()]
 }
 
-fn names_of(node: Node, text: &str) -> Vec<String> {
-    let mut names = Vec::new();
+/// (name, identifier range) pairs of a declaration's `name` field.
+fn names_of(node: Node, text: &str) -> Vec<(String, Range)> {
+    let mut out = Vec::new();
     if let Some(field) = node.child_by_field_name("name") {
-        let mut cursor = field.walk();
-        for child in field.children(&mut cursor) {
-            if child.kind() == "identifier" || child.kind() == "genericDot" {
-                names.push(node_text(child, text).to_string());
+        if field.kind() == "identifier" || field.kind() == "genericDot" {
+            out.push((
+                node_text(field, text).to_string(),
+                range_of_point_span(field),
+            ));
+        } else {
+            let mut cursor = field.walk();
+            for child in field.children(&mut cursor) {
+                if child.kind() == "identifier" || child.kind() == "genericDot" {
+                    out.push((
+                        node_text(child, text).to_string(),
+                        range_of_point_span(child),
+                    ));
+                }
+            }
+            if out.is_empty() {
+                out.push((
+                    node_text(field, text).to_string(),
+                    range_of_point_span(field),
+                ));
             }
         }
-        if names.is_empty() {
-            names.push(node_text(field, text).to_string());
-        }
     }
-    names
+    out
 }
 
-#[allow(deprecated)]
-fn make_symbol(
-    name: String,
-    kind: SymbolKind,
-    range: Range,
-    children: Option<Vec<DocumentSymbol>>,
-) -> DocumentSymbol {
-    DocumentSymbol {
-        name,
-        detail: None,
-        kind,
-        tags: None,
-        deprecated: None,
-        range,
-        selection_range: range,
-        children,
+/// The type node of a declType: unwrap the `type` wrapper, but keep direct
+/// declClass/declHelper/declIntf nodes intact (their first child is a
+/// keyword, not a type).
+fn type_node_of(node: Node) -> Option<Node> {
+    let field = node.child_by_field_name("type")?;
+    if field.kind() == "type" {
+        field.child(0).or(Some(field))
+    } else {
+        Some(field)
     }
 }
 
 fn type_kind(node: Node) -> SymbolKind {
-    let type_node = node
-        .child_by_field_name("type")
-        .map(|t| t.child(0).unwrap_or(t));
-    match type_node.map(|t| t.kind()) {
-        Some("declClass") | Some("declHelper") => SymbolKind::CLASS,
+    match type_node_of(node).map(|t| t.kind()) {
+        Some("declClass") => {
+            // `record` also parses as declClass; distinguish by the keyword.
+            let is_record = type_node_of(node)
+                .and_then(|t| t.child(0))
+                .map(|c| c.kind() == "kRecord")
+                .unwrap_or(false);
+            if is_record {
+                SymbolKind::STRUCT
+            } else {
+                SymbolKind::CLASS
+            }
+        }
+        Some("declHelper") => SymbolKind::CLASS,
         Some("declIntf") => SymbolKind::INTERFACE,
         Some("declEnum") | Some("declSet") => SymbolKind::ENUM,
         Some("declProcRef") => SymbolKind::FUNCTION,
@@ -71,28 +195,64 @@ fn type_kind(node: Node) -> SymbolKind {
     }
 }
 
-fn collect(node: Node, text: &str, out: &mut Vec<DocumentSymbol>, in_class: bool) {
+fn is_class_def(node: Node) -> bool {
+    match type_node_of(node).map(|t| t.kind()) {
+        Some("declClass") => type_node_of(node)
+            .and_then(|t| t.child(0))
+            .map(|c| c.kind() != "kRecord")
+            .unwrap_or(true),
+        Some("declHelper") | Some("declIntf") => true,
+        _ => false,
+    }
+}
+
+fn is_forward(node: Node) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|c| c.kind() == "kForward")
+}
+
+fn collect(
+    node: Node,
+    text: &str,
+    out: &mut Vec<Decl>,
+    container: Option<&str>,
+    in_class: bool,
+    section: Section,
+) {
+    let container = container.map(str::to_string);
     match node.kind() {
         "declType" => {
             let kind = type_kind(node);
-            for name in names_of(node, text) {
+            let class_def = is_class_def(node);
+            let member_class = class_def;
+            for (name, sel) in names_of(node, text) {
                 let mut children = Vec::new();
                 if let Some(type_node) = node.child_by_field_name("type") {
                     let mut cursor = type_node.walk();
                     for child in type_node.children(&mut cursor) {
-                        collect(child, text, &mut children, true);
+                        collect(
+                            child,
+                            text,
+                            &mut children,
+                            Some(&name),
+                            member_class,
+                            section,
+                        );
                     }
                 }
-                out.push(make_symbol(
+                out.push(Decl {
                     name,
+                    container: container.clone(),
                     kind,
-                    range_of(node),
-                    if children.is_empty() {
-                        None
-                    } else {
-                        Some(children)
-                    },
-                ));
+                    range: range_of(node),
+                    selection_range: sel,
+                    children,
+                    node_kind: "declType",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: class_def,
+                });
             }
         }
         "declProc" => {
@@ -101,23 +261,54 @@ fn collect(node: Node, text: &str, out: &mut Vec<DocumentSymbol>, in_class: bool
             } else {
                 SymbolKind::FUNCTION
             };
-            for name in names_of(node, text) {
-                out.push(make_symbol(name, kind, range_of(node), None));
+            for (name, sel) in names_of(node, text) {
+                out.push(Decl {
+                    name,
+                    container: container.clone(),
+                    kind,
+                    range: range_of(node),
+                    selection_range: sel,
+                    children: Vec::new(),
+                    node_kind: "declProc",
+                    section,
+                    is_forward: is_forward(node),
+                    in_class,
+                    is_class_def: false,
+                });
             }
         }
         "declProp" => {
-            for name in names_of(node, text) {
-                out.push(make_symbol(
+            for (name, sel) in names_of(node, text) {
+                out.push(Decl {
                     name,
-                    SymbolKind::PROPERTY,
-                    range_of(node),
-                    None,
-                ));
+                    container: container.clone(),
+                    kind: SymbolKind::PROPERTY,
+                    range: range_of(node),
+                    selection_range: sel,
+                    children: Vec::new(),
+                    node_kind: "declProp",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: false,
+                });
             }
         }
         "declField" => {
-            for name in names_of(node, text) {
-                out.push(make_symbol(name, SymbolKind::FIELD, range_of(node), None));
+            for (name, sel) in names_of(node, text) {
+                out.push(Decl {
+                    name,
+                    container: container.clone(),
+                    kind: SymbolKind::FIELD,
+                    range: range_of(node),
+                    selection_range: sel,
+                    children: Vec::new(),
+                    node_kind: "declField",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: false,
+                });
             }
         }
         "declVar" => {
@@ -126,92 +317,308 @@ fn collect(node: Node, text: &str, out: &mut Vec<DocumentSymbol>, in_class: bool
             } else {
                 SymbolKind::VARIABLE
             };
-            for name in names_of(node, text) {
-                out.push(make_symbol(name, kind, range_of(node), None));
+            for (name, sel) in names_of(node, text) {
+                out.push(Decl {
+                    name,
+                    container: container.clone(),
+                    kind,
+                    range: range_of(node),
+                    selection_range: sel,
+                    children: Vec::new(),
+                    node_kind: "declVar",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: false,
+                });
             }
         }
         "declConst" => {
-            for name in names_of(node, text) {
-                out.push(make_symbol(
+            for (name, sel) in names_of(node, text) {
+                out.push(Decl {
                     name,
-                    SymbolKind::CONSTANT,
-                    range_of(node),
-                    None,
-                ));
+                    container: container.clone(),
+                    kind: SymbolKind::CONSTANT,
+                    range: range_of(node),
+                    selection_range: sel,
+                    children: Vec::new(),
+                    node_kind: "declConst",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: false,
+                });
             }
         }
         "declEnumValue" => {
-            for name in names_of(node, text) {
-                out.push(make_symbol(
+            for (name, sel) in names_of(node, text) {
+                out.push(Decl {
                     name,
-                    SymbolKind::ENUM_MEMBER,
-                    range_of(node),
-                    None,
-                ));
+                    container: container.clone(),
+                    kind: SymbolKind::ENUM_MEMBER,
+                    range: range_of(node),
+                    selection_range: sel,
+                    children: Vec::new(),
+                    node_kind: "declEnumValue",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: false,
+                });
             }
         }
         "declSection" => {
+            // Section container (visibility): named by its keyword.
+            let name = {
+                let mut cursor = node.walk();
+                node.children(&mut cursor)
+                    .find(|c| c.kind().starts_with('k'))
+                    .map(|c| node_text(c, text).to_string())
+                    .unwrap_or_else(|| node_text(node, text).to_string())
+            };
             let mut children = Vec::new();
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                collect(child, text, &mut children, in_class);
+                collect(
+                    child,
+                    text,
+                    &mut children,
+                    container.as_deref(),
+                    in_class,
+                    section,
+                );
             }
-            out.push(make_symbol(
-                node_text(node, text).to_string(),
-                SymbolKind::NAMESPACE,
-                range_of(node),
-                if children.is_empty() {
-                    None
-                } else {
-                    Some(children)
-                },
-            ));
+            out.push(Decl {
+                name,
+                container,
+                kind: SymbolKind::NAMESPACE,
+                range: range_of(node),
+                selection_range: range_of(node),
+                children,
+                node_kind: "declSection",
+                section,
+                is_forward: false,
+                in_class,
+                is_class_def: false,
+            });
         }
         _ => {
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                collect(child, text, out, in_class);
+                collect(child, text, out, container.as_deref(), in_class, section);
             }
         }
     }
 }
 
-pub fn document_symbols(text: &str, tree: &Tree) -> Vec<DocumentSymbol> {
+/// Extract the raw hierarchical declaration tree of a parsed source.
+pub fn extract(text: &str, tree: &Tree) -> Vec<Decl> {
     let mut out = Vec::new();
     let mut cursor = tree.root_node().walk();
     for child in tree.root_node().children(&mut cursor) {
-        collect(child, text, &mut out, false);
+        let top_section = match child.kind() {
+            "interface" => Section::Interface,
+            "implementation" => Section::Implementation,
+            _ => Section::Other,
+        };
+        if matches!(child.kind(), "unit" | "program" | "library") {
+            let mut inner = child.walk();
+            for sub in child.children(&mut inner) {
+                let section = match sub.kind() {
+                    "interface" => Section::Interface,
+                    "implementation" => Section::Implementation,
+                    _ => top_section,
+                };
+                collect(sub, text, &mut out, None, false, section);
+            }
+        } else {
+            collect(child, text, &mut out, None, false, top_section);
+        }
     }
     out
+}
+
+/// Apply excludeSymbols filtering and overloadPolicy naming (in place,
+/// recursively). Suffix appends `$N` to duplicate names within one level,
+/// Ignore drops the extras, anything else (Duplicates/__UNUSED__) keeps all.
+pub fn apply_options(decls: &mut Vec<Decl>, opts: &SymbolOptions) {
+    for d in decls.iter_mut() {
+        apply_options(&mut d.children, opts);
+    }
+    // Drop excluded decls; excluded section containers splice their children
+    // into the parent level so members survive.
+    let mut kept: Vec<Decl> = Vec::new();
+    for d in decls.drain(..) {
+        if opts.is_excluded(&d) {
+            if d.node_kind == "declSection" {
+                kept.extend(d.children);
+            }
+        } else {
+            kept.push(d);
+        }
+    }
+    *decls = kept;
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut drop: Vec<usize> = Vec::new();
+    for (i, d) in decls.iter_mut().enumerate() {
+        let key = d.name.to_lowercase();
+        let n = counts.entry(key).or_insert(0);
+        *n += 1;
+        match opts.overload_policy.as_str() {
+            "Ignore" => {
+                if *n > 1 {
+                    drop.push(i);
+                }
+            }
+            "Suffix" if *n > 1 => {
+                d.name = format!("{}${}", d.name, *n - 1);
+            }
+            _ => {}
+        }
+    }
+    for i in drop.into_iter().rev() {
+        decls.remove(i);
+    }
+}
+
+/// Flatten a hierarchical Decl tree (containers kept in `Decl::container`).
+pub fn flatten(decls: &[Decl], out: &mut Vec<Decl>) {
+    for d in decls {
+        out.push(d.clone());
+        flatten(&d.children, out);
+    }
 }
 
 #[allow(deprecated)]
-fn flatten(
-    uri: &Uri,
-    symbols: &[DocumentSymbol],
-    container: Option<String>,
-    out: &mut Vec<SymbolInformation>,
-) {
-    for sym in symbols {
-        out.push(SymbolInformation {
-            name: sym.name.clone(),
-            kind: sym.kind,
-            tags: sym.tags.clone(),
-            deprecated: None,
-            location: Location {
-                uri: uri.clone(),
-                range: sym.range,
-            },
-            container_name: container.clone(),
-        });
-        if let Some(children) = &sym.children {
-            flatten(uri, children, Some(sym.name.clone()), out);
-        }
+fn to_document_symbol(decl: &Decl) -> DocumentSymbol {
+    DocumentSymbol {
+        name: decl.name.clone(),
+        detail: None,
+        kind: decl.kind,
+        tags: None,
+        deprecated: None,
+        range: decl.range,
+        selection_range: decl.selection_range,
+        children: if decl.children.is_empty() {
+            None
+        } else {
+            Some(decl.children.iter().map(to_document_symbol).collect())
+        },
     }
 }
 
-pub fn flat_symbols(uri: &Uri, text: &str, tree: &Tree) -> Vec<SymbolInformation> {
+pub fn document_symbols(text: &str, tree: &Tree, opts: &SymbolOptions) -> Vec<DocumentSymbol> {
+    let mut decls = extract(text, tree);
+    apply_options(&mut decls, opts);
+    decls.iter().map(to_document_symbol).collect()
+}
+
+#[allow(deprecated)]
+fn flatten_info(uri: &Uri, decls: &[Decl], out: &mut Vec<SymbolInformation>) {
+    for decl in decls {
+        out.push(SymbolInformation {
+            name: decl.name.clone(),
+            kind: decl.kind,
+            tags: None,
+            deprecated: None,
+            location: Location {
+                uri: uri.clone(),
+                range: decl.range,
+            },
+            container_name: decl.container.clone(),
+        });
+        flatten_info(uri, &decl.children, out);
+    }
+}
+
+pub fn flat_symbols(
+    uri: &Uri,
+    text: &str,
+    tree: &Tree,
+    opts: &SymbolOptions,
+) -> Vec<SymbolInformation> {
+    let mut decls = extract(text, tree);
+    apply_options(&mut decls, opts);
     let mut out = Vec::new();
-    flatten(uri, &document_symbols(text, tree), None, &mut out);
+    flatten_info(uri, &decls, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = "unit Demo;\ninterface\ntype\n  TThing = class\n    procedure DoIt;\n  end;\nvar\n  G: integer;\nimplementation\nprocedure TThing.DoIt;\nbegin\nend;\nend.\n";
+
+    #[test]
+    fn extract_tracks_sections_and_dotted_impl_names() {
+        let (tree, _) = crate::pascal::parse::parse(SRC);
+        let mut flat = Vec::new();
+        flatten(&extract(SRC, &tree), &mut flat);
+        let names: Vec<(&str, Section)> =
+            flat.iter().map(|d| (d.name.as_str(), d.section)).collect();
+        assert!(names.contains(&("TThing", Section::Interface)));
+        assert!(names.contains(&("DoIt", Section::Interface)));
+        assert!(names.contains(&("G", Section::Interface)));
+        assert!(names.contains(&("TThing.DoIt", Section::Implementation)));
+    }
+
+    #[test]
+    fn suffix_policy_appends_dollar_n() {
+        let src = "unit O;\ninterface\nprocedure Foo(a: integer);\nprocedure Foo(a: string);\nimplementation\nend.\n";
+        let (tree, _) = crate::pascal::parse::parse(src);
+        let opts = SymbolOptions {
+            exclude_symbols: Vec::new(),
+            overload_policy: "Suffix".to_string(),
+        };
+        let syms = document_symbols(src, &tree, &opts);
+        let names: Vec<&str> = syms.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["Foo", "Foo$1"]);
+    }
+
+    #[test]
+    fn ignore_policy_drops_extras() {
+        let src = "unit O;\ninterface\nprocedure Foo(a: integer);\nprocedure Foo(a: string);\nimplementation\nend.\n";
+        let (tree, _) = crate::pascal::parse::parse(src);
+        let opts = SymbolOptions {
+            exclude_symbols: Vec::new(),
+            overload_policy: "Ignore".to_string(),
+        };
+        let syms = document_symbols(src, &tree, &opts);
+        assert_eq!(syms.len(), 1);
+    }
+
+    #[test]
+    fn exclude_symbols_filters_fields_and_constants() {
+        let src = "unit E;\ninterface\ntype\n  TRec = record\n    FVal: integer;\n  end;\nconst\n  MaxN = 10;\nimplementation\nend.\n";
+        let (tree, _) = crate::pascal::parse::parse(src);
+        let opts = SymbolOptions {
+            exclude_symbols: vec!["fields".to_string(), "constants".to_string()],
+            overload_policy: "Suffix".to_string(),
+        };
+        let syms = document_symbols(src, &tree, &opts);
+        let mut flat = Vec::new();
+        for s in &syms {
+            flat.push(s.name.clone());
+            if let Some(ch) = &s.children {
+                flat.extend(ch.iter().map(|c| c.name.clone()));
+            }
+        }
+        assert!(flat.contains(&"TRec".to_string()));
+        assert!(!flat.contains(&"FVal".to_string()));
+        assert!(!flat.contains(&"MaxN".to_string()));
+    }
+
+    #[test]
+    fn selection_range_is_the_identifier() {
+        let src = "unit S;\ninterface\ntype\n  TThing = class\n  end;\nimplementation\nend.\n";
+        let (tree, _) = crate::pascal::parse::parse(src);
+        let opts = SymbolOptions::default();
+        let syms = document_symbols(src, &tree, &opts);
+        let t = syms.iter().find(|s| s.name == "TThing").unwrap();
+        assert_eq!(t.selection_range.start.line, 3);
+        assert_eq!(t.selection_range.start.character, 2);
+        assert_eq!(t.selection_range.end.character, 8);
+        assert!(t.range.end.line > t.selection_range.end.line);
+    }
 }
