@@ -1,5 +1,9 @@
+pub mod apply_edit;
+pub mod commands;
 pub mod diagnostics;
 pub mod general;
 pub mod inactive;
+pub mod navigation;
+pub mod references;
 pub mod symbols_out;
 pub mod sync;
