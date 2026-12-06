@@ -6,4 +6,17 @@ description = "Pascal language server, targeting the Free Pascal dialects"
 license = "BSD-3-Clause"
 readme = "README.md"
 
+[lib]
+name = "pascaloxide"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pascaloxide"
+path = "src/main.rs"
+
 [dependencies]
+lsp-types = "0.97"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tree-sitter = "0.25"
+tree-sitter-pascal = { git = "https://github.com/ChemisTechlabs/tree-sitter-pascal", rev = "a25e6cd531a16a2a33a5b97b59068b25b24665a6" }
