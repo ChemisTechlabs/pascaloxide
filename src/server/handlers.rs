@@ -63,6 +63,8 @@ fn handle_request<R: Read, W: Write>(
     match method {
         "shutdown" => general::shutdown(ctx),
         "$/cancelRequest" => Ok(None),
+        "textDocument/documentSymbol" => crate::features::symbols_out::document_symbol(ctx, params),
+        "workspace/symbol" => crate::features::symbols_out::workspace_symbol(ctx, params),
         _ => Err(ResponseError::new(
             jsonrpc::METHOD_NOT_FOUND,
             format!("method not found: {method}"),

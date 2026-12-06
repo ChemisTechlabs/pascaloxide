@@ -72,15 +72,19 @@ pub fn initialize(
     #[allow(deprecated)]
     let root_uri = params.root_uri;
     ctx.root_uri = root_uri;
-    ctx.workspace_folders = params
-        .workspace_folders
-        .unwrap_or_default()
-        .into_iter()
-        .map(|f| f.uri)
-        .collect();
+    ctx.workspace_folders = match params.workspace_folders {
+        Some(folders) => folders.into_iter().map(|f| f.uri).collect(),
+        None => ctx.root_uri.clone().into_iter().collect(),
+    };
     if let Some(info) = params.client_info {
         ctx.client_name = info.name;
     }
+    ctx.hierarchical_symbols = params
+        .capabilities
+        .text_document
+        .and_then(|td| td.document_symbol)
+        .and_then(|ds| ds.hierarchical_document_symbol_support)
+        .unwrap_or(false);
     ctx.settings = crate::server::settings::ServerSettings::from_initialization_options(
         params.initialization_options,
     );
