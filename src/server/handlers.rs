@@ -65,6 +65,18 @@ fn handle_request<R: Read, W: Write>(
         "$/cancelRequest" => Ok(None),
         "textDocument/documentSymbol" => crate::features::symbols_out::document_symbol(ctx, params),
         "workspace/symbol" => crate::features::symbols_out::workspace_symbol(ctx, params),
+        "textDocument/definition" => crate::features::navigation::definition(ctx, params),
+        "textDocument/declaration" => crate::features::navigation::declaration(ctx, params),
+        "textDocument/implementation" => crate::features::navigation::implementation(ctx, params),
+        "textDocument/hover" => crate::features::navigation::hover(ctx, params),
+        "textDocument/documentHighlight" => {
+            crate::features::navigation::document_highlight(ctx, params)
+        }
+        "textDocument/completion" => crate::features::navigation::completion(ctx, params),
+        "textDocument/references" => crate::features::references::references(ctx, params),
+        "textDocument/prepareRename" => crate::features::references::prepare_rename(ctx, params),
+        "textDocument/rename" => crate::features::references::rename(ctx, params),
+        "workspace/executeCommand" => crate::features::commands::execute_command(ctx, params),
         _ => Err(ResponseError::new(
             jsonrpc::METHOD_NOT_FOUND,
             format!("method not found: {method}"),
