@@ -2,5 +2,8 @@
 name = "pascaloxide"
 version = "0.1.0"
 edition = "2024"
+description = "Pascal language server, targeting the Free Pascal dialects"
+license = "BSD-3-Clause"
+readme = "README.md"
 
 [dependencies]
