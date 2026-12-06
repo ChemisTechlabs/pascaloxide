@@ -29,6 +29,7 @@ pub struct ServerContext {
     pub root_uri: Option<Uri>,
     pub workspace_folders: Vec<Uri>,
     pub client_name: String,
+    pub hierarchical_symbols: bool,
     pub initialized: bool,
     pub shutdown_requested: bool,
     pub should_exit: bool,

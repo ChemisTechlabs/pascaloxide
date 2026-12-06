@@ -8,3 +8,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - feat(lsp): stdio LSP scaffold with tree-sitter-pascal parsing, diagnostics and inactive regions
+- feat(lsp): documentSymbol (flat/hierarchical) and workspace/symbol
