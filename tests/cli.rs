@@ -235,7 +235,7 @@ fn format_missing_file_exits_1() {
 #[test]
 fn check_valid_source_exits_0() {
     assert_eq!(
-        cli::run(Cli::Check(vec!["tests/fixtures/foo.pas".to_string()])),
+        cli::run(Cli::Check(vec!["tests/fixtures/program.pas".to_string()])),
         0
     );
     let path = temp_pascal("check-valid", "program P;\nbegin\nend.\n");
@@ -273,6 +273,35 @@ fn check_missing_file_exits_1() {
     ]));
     assert_eq!(code, 1);
     assert!(err.contains("cannot read"), "{err}");
+}
+
+#[test]
+fn check_broken_source_prints_source_line_and_caret_on_stderr() {
+    let src = "program Broken;\nbegin\n  x := ;\nend.\n";
+    let path = temp_pascal("check-caret", src);
+    let (code, _, err) = run_capture(Cli::Check(vec![path.clone()]));
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(code, 1);
+    // envelope line is unchanged: `<file>(<line>,<col>) : <msg>`
+    assert!(
+        err.contains(&format!("{path}(2,4) : unexpected kAssign ':='")),
+        "{err}"
+    );
+    // CLI-only extras: the offending source line, then a caret under col 4.
+    let lines: Vec<&str> = err.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| *l == "  x := ;")
+        .expect("source line printed under the error");
+    assert_eq!(
+        lines.get(at + 1).copied(),
+        Some("    ^"),
+        "caret line under the error column: {err}"
+    );
+    assert!(
+        err.lines().any(|l| l.ends_with('^')),
+        "caret line on stderr: {err}"
+    );
 }
 
 // --- run(): lint ---

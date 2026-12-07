@@ -167,7 +167,11 @@ fn write_help(out: &mut dyn Write) {
     );
     let _ = writeln!(
         out,
-        "                                  on stderr, exit code 1 on errors"
+        "                                  on stderr, each followed by the source line and a caret;"
+    );
+    let _ = writeln!(
+        out,
+        "                                  exit code 1 on errors"
     );
     let _ = writeln!(
         out,
@@ -239,7 +243,8 @@ fn subcommand_help(cmd: &str) -> Option<String> {
             "Usage: pascaloxide check <file>...\n\
              \n\
              Syntax-check each Pascal source file; every error is printed to stderr as\n\
-             `<file>(<line>,<col>) : <message>` (at most 50 errors per file).\n\
+             `<file>(<line>,<col>) : <message>` (at most 50 errors per file), each followed\n\
+             by the offending source line and a caret line pointing at the error column.\n\
              \n\
              Arguments:\n\
              \x20   <file>...    Pascal source files to check\n\
@@ -334,6 +339,13 @@ pub fn run_with(cli: Cli, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
                         }
                         for e in &errors {
                             let _ = writeln!(err, "{file}({},{}) : {}", e.line, e.col, e.message);
+                            // CLI-only context: the offending source line with a
+                            // caret under the error column (LSP diagnostics stay
+                            // single-line `<file>(<line>,<col>) : <msg>`).
+                            if let Some(line) = text.lines().nth(e.line) {
+                                let _ = writeln!(err, "{line}");
+                                let _ = writeln!(err, "{}^", " ".repeat(e.col));
+                            }
                         }
                     }
                     Err(e) => {
