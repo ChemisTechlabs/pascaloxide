@@ -36,7 +36,7 @@ pub fn did_open<R: std::io::Read, W: Write>(
 
 pub fn did_change<R: std::io::Read, W: Write>(
     ctx: &mut ServerContext,
-    _transport: &mut Transport<R, W>,
+    transport: &mut Transport<R, W>,
     params: Option<Value>,
 ) -> Result<(), ResponseError> {
     let params: DidChangeTextDocumentParams = serde_json::from_value(params.unwrap_or(Value::Null))
@@ -50,6 +50,11 @@ pub fn did_change<R: std::io::Read, W: Write>(
         doc.text = change.text;
     }
     doc.reparse();
+    // Phase B (deliberate deviation from the pasls quirk where the didChange
+    // check is commented out): republish diagnostics + inactive regions on
+    // every change so Zed sees errors/warnings live.
+    diagnostics::check_and_publish(ctx, transport, &uri);
+    inactive::publish_inactive_regions(ctx, transport, &uri);
     Ok(())
 }
 

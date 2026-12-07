@@ -2,7 +2,8 @@ use lsp_types::{
     CompletionOptions, DeclarationCapability, ExecuteCommandOptions, HoverProviderCapability,
     ImplementationProviderCapability, InitializeParams, InitializeResult, OneOf, RenameOptions,
     ServerCapabilities, ServerInfo, SignatureHelpOptions, TextDocumentSyncCapability,
-    TextDocumentSyncKind, WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
+    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use serde_json::Value;
 
@@ -24,7 +25,16 @@ pub const COMMANDS: [&str; 10] = [
 
 pub fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
-        text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
+        // Phase B: open/close + save notifications are honored; change stays
+        // Full (locked).
+        text_document_sync: Some(TextDocumentSyncCapability::Options(
+            TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(TextDocumentSyncKind::FULL),
+                save: Some(TextDocumentSyncSaveOptions::Supported(true)),
+                ..Default::default()
+            },
+        )),
         completion_provider: Some(CompletionOptions {
             trigger_characters: Some(vec![".".to_string(), "^".to_string()]),
             ..Default::default()
@@ -97,6 +107,15 @@ pub fn initialize(
     ctx.settings.expand(&tmpdir, &root);
     ctx.config =
         crate::config::discover(&ctx.settings, ctx.root_uri.as_ref(), &ctx.workspace_folders);
+    // Log the resolved config to stderr for zed://logs diagnosis: makes the
+    // FPCDIR/LAZARUSDIR env/XML/probe resolution visible in the editor logs.
+    eprintln!(
+        "pascaloxide: initialize config: defines={:?} unit_paths={:?} fpc_source_dir={:?} lazarus_dir={:?}",
+        ctx.config.defines,
+        ctx.config.unit_paths,
+        ctx.config.fpc_source_dir,
+        ctx.config.lazarus_dir,
+    );
     let result = InitializeResult {
         capabilities: capabilities(),
         server_info: Some(ServerInfo {

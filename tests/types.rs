@@ -106,10 +106,10 @@ fn diagnostic_omits_optional_fields_when_none() {
 fn capabilities_match_locked_surface() {
     let caps = general::capabilities();
     let v = serde_json::to_value(&caps).unwrap();
-    // Full sync (locked)
+    // Full sync (locked), with openClose + save advertised (phase B)
     assert_eq!(
         v["textDocumentSync"],
-        serde_json::to_value(TextDocumentSyncKind::FULL).unwrap()
+        json!({"openClose": true, "change": 1, "save": true})
     );
     assert_eq!(
         serde_json::to_value(TextDocumentSyncKind::FULL).unwrap(),
