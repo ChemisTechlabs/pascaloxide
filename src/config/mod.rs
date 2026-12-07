@@ -1,8 +1,10 @@
 //! Config discovery (PLAN.md §3): env fallback, ~/.lazarus XML guessing,
+//! native-only well-known-root probing (FPCDIR/LAZARUSDIR layouts),
 //! .lpi/.lpk project parsing, workspace path collection, platform defines.
 //!
 //! Discovery order at initialize (PasLS.General.pas:368-560): platform
-//! defines -> env -> ~/.lazarus XML guess -> ConfigureSingleProject from
+//! defines -> env -> ~/.lazarus XML guess -> native-only fallback probing of
+//! the well-known install roots -> ConfigureSingleProject from
 //! `program` -> workspace paths (folders minus excludes + -Fu/-Fi from
 //! fpcOptions) -> non-recursive workspace scan with scanFilePatterns.
 
@@ -51,22 +53,42 @@ pub struct EnvSnapshot {
     pub lazarus_cfg: Option<LazarusConfig>,
 }
 
-/// Run config discovery in the §3 order, probing the process environment and
-/// the well-known Lazarus config directories.
+/// Run config discovery in the §3 order, probing the process environment, the
+/// well-known Lazarus config directories, and — native only — the well-known
+/// FPC/Lazarus install roots when env + XML yield nothing (e.g. a
+/// Zed-spawned binary inherits neither FPCDIR/LAZARUSDIR nor ~/.lazarus).
 pub fn discover(
     settings: &ServerSettings,
     root_uri: Option<&Uri>,
     workspace_folders: &[Uri],
 ) -> ResolvedConfig {
+    let lazarus_cfg = lazarus_cfg::guess();
+    #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+    let mut fpc_source_dir =
+        env::fpc_dir().or_else(|| lazarus_cfg.as_ref().and_then(|c| c.fpc_source_dir.clone()));
+    #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+    let mut lazarus_dir =
+        env::lazarus_dir().or_else(|| lazarus_cfg.as_ref().and_then(|c| c.lazarus_dir.clone()));
+    // Native-only fallback probing; discover_with itself stays probe-free so
+    // the wasm entrypoint only ever uses injected values.
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if fpc_source_dir.is_none() {
+            fpc_source_dir = env::probe_fpc_dir();
+        }
+        if lazarus_dir.is_none() {
+            lazarus_dir = lazarus_cfg::probe_lazarus_dir();
+        }
+    }
     discover_with(
         settings,
         root_uri,
         workspace_folders,
         &EnvSnapshot {
             compiler: env::compiler(),
-            fpc_source_dir: env::fpc_dir(),
-            lazarus_dir: env::lazarus_dir(),
-            lazarus_cfg: lazarus_cfg::guess(),
+            fpc_source_dir,
+            lazarus_dir,
+            lazarus_cfg,
         },
     )
 }

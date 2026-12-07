@@ -41,7 +41,8 @@ impl UnitCache {
     }
 
     /// Resolve a unit name to a file path via the search paths, trying
-    /// `<name>.{pas,pp,p,inc,lpr,dpr,dpk}` case-insensitively.
+    /// `<name>.{pas,pp,p,inc,lpr,dpr,dpk}` case-insensitively; dotted names
+    /// (`A.B`) also try the nested `a/b.{ext}` layout.
     pub fn resolve(&mut self, unit_name: &str) -> Option<PathBuf> {
         let key = unit_name.to_lowercase();
         if let Some(cached) = self.resolved.get(&key) {
@@ -53,29 +54,16 @@ impl UnitCache {
     }
 
     fn find_unit(&self, unit_name: &str) -> Option<PathBuf> {
-        let wanted = unit_name.to_lowercase();
-        let mut candidates = Vec::new();
-        for ext in UNIT_EXTENSIONS {
-            candidates.push(format!("{wanted}.{ext}"));
-        }
+        let candidates = unit_file_candidates(unit_name);
         for dir in &self.search_paths {
             // Scan the directory first so the real on-disk casing is
             // returned even on case-insensitive filesystems.
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if !path.is_file() {
-                        continue;
-                    }
-                    let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
-                        continue;
-                    };
-                    if candidates.contains(&fname.to_lowercase()) {
-                        return Some(path);
-                    }
-                }
-            }
             for cand in &candidates {
+                if let Some(path) = resolve_case_insensitive(dir, cand)
+                    && path.is_file()
+                {
+                    return Some(path);
+                }
                 let direct = dir.join(cand);
                 if direct.is_file() {
                     return Some(direct);
@@ -195,6 +183,54 @@ impl UnitCache {
         }
         None
     }
+}
+
+/// Candidate relative file paths for a unit name: `<name>.{ext}` for every
+/// unit extension plus, for dotted (Delphi namespace) names like `A.B`, the
+/// nested segments `a/b.{ext}` — the flat `a.b.pas` file is tried first, then
+/// the nested `a/b.pas` layout.
+fn unit_file_candidates(unit_name: &str) -> Vec<PathBuf> {
+    let wanted = unit_name.to_lowercase();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for ext in UNIT_EXTENSIONS {
+        out.push(PathBuf::from(format!("{wanted}.{ext}")));
+    }
+    if wanted.contains('.') {
+        for ext in UNIT_EXTENSIONS {
+            let mut nested = PathBuf::new();
+            for seg in wanted.split('.') {
+                nested.push(seg);
+            }
+            nested.set_extension(ext);
+            out.push(nested);
+        }
+    }
+    out
+}
+
+/// Resolve `rel` under `base`, matching each path segment against the on-disk
+/// entries case-insensitively so the real casing is returned even on
+/// case-insensitive filesystems.
+fn resolve_case_insensitive(base: &Path, rel: &Path) -> Option<PathBuf> {
+    let mut cur = base.to_path_buf();
+    for comp in rel.components() {
+        let name = comp.as_os_str().to_str()?;
+        let mut next = None;
+        if let Ok(entries) = std::fs::read_dir(&cur) {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(name)
+                {
+                    next = Some(entry.path());
+                    break;
+                }
+            }
+        }
+        cur = next?;
+    }
+    Some(cur)
 }
 
 fn collect_uses(node: tree_sitter::Node, text: &str, out: &mut Vec<String>) {

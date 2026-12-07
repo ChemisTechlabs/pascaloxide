@@ -170,3 +170,120 @@ fn rename_produces_per_file_edits() {
     assert_eq!(b_edits[0]["range"]["start"]["line"], json!(7));
     assert_eq!(b_edits[0]["range"]["start"]["character"], json!(2));
 }
+
+// --- Phase C: a "system-like" unit living only on a search path (fake RTL
+// dir in a temp dir, injected via -Fu; the workspace holds only the
+// tests/fixtures/units pair).
+
+/// Fake `SysUtils` unit declaring TInterfacedObject, consumed by
+/// program-consumer.pas but present only under the fake rtl dir.
+// Lines (0-based):
+// 0 unit SysUtils;
+// 1 interface
+// 2 type
+// 3   TInterfacedObject = class(TObject)
+// 4   end;
+// 5 implementation
+// 6 end.
+const FAKE_SYSUTILS: &str = "unit SysUtils;\ninterface\ntype\n  TInterfacedObject = class(TObject)\n  end;\nimplementation\nend.\n";
+
+const CONSUMER_SRC: &str = include_str!("fixtures/units/program-consumer.pas");
+
+struct RtlFixture {
+    rtl_dir: std::path::PathBuf,
+    sysutils_uri: String,
+    consumer_uri: String,
+}
+
+fn rtl_fixture(tag: &str) -> RtlFixture {
+    let dir = std::env::temp_dir().join(format!("pascaloxide-rtl-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let rtl = dir.join("rtl");
+    std::fs::create_dir_all(&rtl).unwrap();
+    std::fs::write(rtl.join("sysutils.pp"), FAKE_SYSUTILS).unwrap();
+    let root = format!("file://{}/tests/fixtures/units", env!("CARGO_MANIFEST_DIR"));
+    RtlFixture {
+        sysutils_uri: format!("file://{}", rtl.join("sysutils.pp").display()),
+        rtl_dir: rtl,
+        consumer_uri: format!("{root}/program-consumer.pas"),
+    }
+}
+
+impl Drop for RtlFixture {
+    fn drop(&mut self) {
+        if let Some(parent) = self.rtl_dir.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+}
+
+/// Session over the fixtures/units workspace with the fake rtl dir on the
+/// -Fu unit search path.
+fn consumer_session(fx: &RtlFixture, extra: &[Value]) -> Vec<Value> {
+    let root = format!("file://{}/tests/fixtures/units", env!("CARGO_MANIFEST_DIR"));
+    let mut msgs = vec![
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "rootUri": root,
+            "capabilities": {},
+            "initializationOptions": {"fpcOptions": [format!("-Fu{}", fx.rtl_dir.display())]}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": fx.consumer_uri, "languageId": "pascal", "version": 1, "text": CONSUMER_SRC}
+        }}),
+    ];
+    msgs.extend(extra.iter().cloned());
+    msgs.push(json!({"jsonrpc": "2.0", "method": "exit"}));
+    frames(&run_session(&msgs))
+}
+
+#[test]
+fn definition_into_search_path_only_unit() {
+    let fx = rtl_fixture("def");
+    // TInterfacedObject in `class(TInterfacedObject, ILogger)` on line 13.
+    let msgs = consumer_session(
+        &fx,
+        &[
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": fx.consumer_uri},
+                "position": {"line": 13, "character": 30}
+            }}),
+        ],
+    );
+    let result = &response(&msgs, 2)["result"];
+    assert_eq!(result["uri"], json!(fx.sysutils_uri), "{result}");
+    // Interface declaration of TInterfacedObject on line 3 of sysutils.pp.
+    assert_eq!(result["range"]["start"]["line"], json!(3), "{result}");
+}
+
+#[test]
+fn references_include_search_path_only_unit() {
+    let fx = rtl_fixture("refs");
+    let msgs = consumer_session(
+        &fx,
+        &[
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": fx.consumer_uri},
+                "position": {"line": 13, "character": 30},
+                "context": {"includeDeclaration": true}
+            }}),
+        ],
+    );
+    let result = &response(&msgs, 2)["result"];
+    let locations = result.as_array().expect("array of locations");
+    // "TInterfacedObject" occurs once in the fake sysutils.pp (declaration,
+    // line 3) and once in program-consumer.pas (heritage list, line 13).
+    assert_eq!(locations.len(), 2, "{locations:?}");
+    let uris: Vec<&str> = locations
+        .iter()
+        .map(|l| l["uri"].as_str().unwrap())
+        .collect();
+    assert!(uris.contains(&fx.sysutils_uri.as_str()), "{uris:?}");
+    assert!(uris.contains(&fx.consumer_uri.as_str()), "{uris:?}");
+    let decl = locations
+        .iter()
+        .find(|l| l["uri"] == json!(fx.sysutils_uri))
+        .expect("declaration location in sysutils.pp");
+    assert_eq!(decl["range"]["start"]["line"], json!(3), "{decl}");
+    assert_eq!(decl["range"]["start"]["character"], json!(2), "{decl}");
+}

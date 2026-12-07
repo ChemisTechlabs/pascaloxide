@@ -93,6 +93,10 @@ fn is_project_source(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Cap on unit files pulled in through the search paths (FPCDIR rtl,
+/// LAZARUSDIR lcl/components, -Fu) per scan, to bound LCL-sized closures.
+const MAX_SEARCH_PATH_SOURCES: usize = 200;
+
 fn push_disk_source(path: &Path, out: &mut Vec<SourceFile>) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
@@ -127,7 +131,12 @@ fn glob_sources(dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<SourceFil
 /// Scan order (PLAN.md §5): open documents first (the current document, then
 /// the rest sorted by path), then `config.project_files`, then a recursive
 /// glob of the effective workspace folders for `*.pas`/`*.pp`/`*.p`,
-/// skipping ignored dirs.
+/// skipping ignored dirs. Finally, the units resolved through the UnitCache
+/// search paths (FPCDIR rtl, LAZARUSDIR lcl/components, -Fu): the uses
+/// clauses of the current document and of each project file are resolved
+/// transitively and every resolved unit file is appended (deduped by path,
+/// capped at [`MAX_SEARCH_PATH_SOURCES`]) so RTL/LCL units living outside the
+/// workspace take part in definition/references/hover.
 pub fn scan_sources(ctx: &ServerContext, current: &Uri) -> Vec<SourceFile> {
     let mut out = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -162,6 +171,36 @@ pub fn scan_sources(ctx: &ServerContext, current: &Uri) -> Vec<SourceFile> {
     }
     for folder in ctx.effective_workspace_folders() {
         glob_sources(Path::new(folder.path().as_str()), &mut seen, &mut out);
+    }
+    // Search-path units (RTL/LCL/-Fu) invisible to the workspace glob: build
+    // the UnitCache from the resolved config, take the transitive uses
+    // closure of the current document and of each project file, and push
+    // every resolved unit file as a SourceFile (dedupe by path, cap the
+    // total to bound LCL scans).
+    let mut cache = unit_cache(ctx);
+    let mut roots: Vec<(Tree, String)> = Vec::new();
+    if let Some(doc) = ctx.documents.get(current)
+        && let Some(tree) = &doc.tree
+    {
+        roots.push((tree.clone(), doc.text.clone()));
+    }
+    for path in &ctx.config.project_files {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let (tree, _) = crate::pascal::parse::parse(&text);
+            roots.push((tree, text));
+        }
+    }
+    let mut search_path_sources = 0usize;
+    for (tree, text) in &roots {
+        for unit_path in cache.resolve_uses(tree, text) {
+            if search_path_sources >= MAX_SEARCH_PATH_SOURCES {
+                break;
+            }
+            if seen.insert(unit_path.clone()) {
+                push_disk_source(&unit_path, &mut out);
+                search_path_sources += 1;
+            }
+        }
     }
     out
 }

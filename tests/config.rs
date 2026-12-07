@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::Uri;
 use pascaloxide::config::{EnvSnapshot, discover_with, env, lazarus_cfg, paths, project};
+use pascaloxide::semantic::units::UnitCache;
 use pascaloxide::server::settings::ServerSettings;
 
 fn fixtures() -> PathBuf {
@@ -246,4 +247,102 @@ fn discover_applies_fpc_option_switches_to_defines() {
     assert!(cfg.defines.iter().any(|d| d == "MODE_DELPHI"));
     assert!(!cfg.defines.iter().any(|d| d == "FPK"));
     assert!(cfg.defines.iter().any(|d| d == "FPC"));
+}
+
+#[test]
+fn probe_fpc_dir_from_picks_first_root_with_rtl_system() {
+    let tmp = std::env::temp_dir().join(format!("pascaloxide-probe-fpc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    // fpc-a has an rtl dir but no system.pp: not an FPCDIR layout.
+    let a = tmp.join("fpc-a");
+    std::fs::create_dir_all(a.join("rtl")).unwrap();
+    std::fs::write(a.join("rtl/notes.txt"), "not the RTL marker\n").unwrap();
+    // fpc-b contains rtl/system.pp: the FPCDIR marker.
+    let b = tmp.join("fpc-b");
+    std::fs::create_dir_all(b.join("rtl")).unwrap();
+    std::fs::write(b.join("rtl/system.pp"), "unit system; end.\n").unwrap();
+
+    // The first root containing rtl/system.pp wins.
+    assert_eq!(
+        env::probe_fpc_dir_from(&[a.clone(), b.clone()]),
+        Some(b.clone())
+    );
+    assert_eq!(env::probe_fpc_dir_from(std::slice::from_ref(&a)), None);
+
+    // Versioned layouts: immediate subdirectories of a root are probed too
+    // (marker filename matched case-insensitively).
+    let versioned = tmp.join("versioned");
+    std::fs::create_dir_all(versioned.join("3.2.2/rtl")).unwrap();
+    std::fs::write(versioned.join("3.2.2/rtl/System.PP"), "unit system; end.\n").unwrap();
+    assert_eq!(
+        env::probe_fpc_dir_from(std::slice::from_ref(&versioned)),
+        Some(versioned.join("3.2.2"))
+    );
+
+    std::fs::remove_dir_all(&tmp).ok();
+}
+
+#[test]
+fn probe_lazarus_dir_from_picks_first_root_with_lcl_or_components() {
+    let tmp = std::env::temp_dir().join(format!("pascaloxide-probe-laz-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let a = tmp.join("laz-a");
+    let b = tmp.join("laz-b");
+    std::fs::create_dir_all(a.join("components")).unwrap();
+    std::fs::create_dir_all(b.join("lcl")).unwrap();
+
+    // components/ alone qualifies, and the first qualifying root wins.
+    assert_eq!(
+        lazarus_cfg::probe_lazarus_dir_from(&[a.clone(), b.clone()]),
+        Some(a.clone())
+    );
+    assert_eq!(
+        lazarus_cfg::probe_lazarus_dir_from(std::slice::from_ref(&b)),
+        Some(b.clone())
+    );
+    assert_eq!(
+        lazarus_cfg::probe_lazarus_dir_from(&[tmp.join("empty")]),
+        None
+    );
+
+    std::fs::remove_dir_all(&tmp).ok();
+}
+
+#[test]
+fn unit_cache_resolves_dotted_names_to_nested_files() {
+    let tmp = std::env::temp_dir().join(format!("pascaloxide-dotted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    // Nested layout with on-disk casing differing from the unit name:
+    // `Acme.Math` resolves to Acme/Math.PAS under the search path.
+    std::fs::create_dir_all(tmp.join("Acme")).unwrap();
+    std::fs::write(
+        tmp.join("Acme/Math.PAS"),
+        "unit Math; interface implementation end.\n",
+    )
+    .unwrap();
+    // Flat dotted file only: `Acme.Util` -> acme.util.pas.
+    std::fs::write(
+        tmp.join("acme.util.pas"),
+        "unit Util; interface implementation end.\n",
+    )
+    .unwrap();
+    // Both layouts present: the flat `foo.bar.pas` wins over `foo/bar.pas`.
+    std::fs::create_dir_all(tmp.join("foo")).unwrap();
+    std::fs::write(tmp.join("foo/bar.pas"), "unit Bar; end.\n").unwrap();
+    std::fs::write(tmp.join("foo.bar.pp"), "unit Bar; end.\n").unwrap();
+
+    let mut cache = UnitCache::new(vec![tmp.clone()]);
+    assert_eq!(
+        cache.resolve("Acme.Math"),
+        Some(tmp.join("Acme").join("Math.PAS"))
+    );
+    assert_eq!(
+        cache.resolve("ACME.MATH"),
+        Some(tmp.join("Acme").join("Math.PAS"))
+    );
+    assert_eq!(cache.resolve("acme.util"), Some(tmp.join("acme.util.pas")));
+    assert_eq!(cache.resolve("Foo.Bar"), Some(tmp.join("foo.bar.pp")));
+    assert_eq!(cache.resolve("no.such.unit"), None);
+
+    std::fs::remove_dir_all(&tmp).ok();
 }
