@@ -43,6 +43,10 @@ pub struct Decl {
     pub in_class: bool,
     /// declType whose type is a class/object/helper definition.
     pub is_class_def: bool,
+    /// Hover signature (§6.4): section keyword + declarator for var/const/type
+    /// (`var a, b: Integer = 0;`, `const C: Integer = 42;`,
+    /// `type TColor = (clRed, clGreen);`); raw trimmed node slice otherwise.
+    pub signature: String,
 }
 
 /// Filtering/naming options derived from settings (`excludeSymbols`,
@@ -129,6 +133,46 @@ fn range_of_point_span(node: Node) -> Range {
 
 fn node_text<'a>(node: Node, text: &'a str) -> &'a str {
     &text[node.byte_range()]
+}
+
+/// Leading section keyword of a declaration node: the keyword children of
+/// the parent section node that precede this node (`var` / `class var` /
+/// `threadvar` for declVar, `const` / `resourcestring` for declConst, `type`
+/// for declType).
+fn section_keyword(node: Node, text: &str) -> Option<String> {
+    let parent = node.parent()?;
+    let mut words: Vec<&str> = Vec::new();
+    let mut cursor = parent.walk();
+    for child in parent.children(&mut cursor) {
+        if child.start_byte() >= node.start_byte() {
+            break;
+        }
+        if child.kind().starts_with('k') {
+            words.push(node_text(child, text));
+        } else {
+            break;
+        }
+    }
+    if words.is_empty() {
+        None
+    } else {
+        Some(words.join(" "))
+    }
+}
+
+/// Hover signature of a declaration node: the section keyword prepended to
+/// the raw declarator slice for declVar/declConst/declType (one signature
+/// per declarator node when the grammar splits them), raw trimmed slice for
+/// everything else.
+fn signature_of(node: Node, text: &str) -> String {
+    let slice = node_text(node, text).trim();
+    match node.kind() {
+        "declVar" | "declConst" | "declType" => match section_keyword(node, text) {
+            Some(keyword) => format!("{keyword} {slice}"),
+            None => slice.to_string(),
+        },
+        _ => slice.to_string(),
+    }
 }
 
 /// (name, identifier range) pairs of a declaration's `name` field.
@@ -220,6 +264,7 @@ fn collect(
     section: Section,
 ) {
     let container = container.map(str::to_string);
+    let signature = signature_of(node, text);
     match node.kind() {
         "declType" => {
             let kind = type_kind(node);
@@ -252,6 +297,7 @@ fn collect(
                     is_forward: false,
                     in_class,
                     is_class_def: class_def,
+                    signature: signature.clone(),
                 });
             }
         }
@@ -261,6 +307,24 @@ fn collect(
             } else {
                 SymbolKind::FUNCTION
             };
+            // Parameters (declArg under args:) become child decls so hover and
+            // goto resolve them; they are filtered out of symbol rendering.
+            let mut args = Vec::new();
+            if let Some(args_node) = node.child_by_field_name("args") {
+                let mut cursor = args_node.walk();
+                for child in args_node.children(&mut cursor) {
+                    if child.kind() == "declArg" {
+                        collect(
+                            child,
+                            text,
+                            &mut args,
+                            container.as_deref(),
+                            in_class,
+                            section,
+                        );
+                    }
+                }
+            }
             for (name, sel) in names_of(node, text) {
                 out.push(Decl {
                     name,
@@ -268,12 +332,55 @@ fn collect(
                     kind,
                     range: range_of(node),
                     selection_range: sel,
-                    children: Vec::new(),
+                    children: args.clone(),
                     node_kind: "declProc",
                     section,
                     is_forward: is_forward(node),
                     in_class,
                     is_class_def: false,
+                    signature: signature.clone(),
+                });
+            }
+        }
+        "declArg" => {
+            // Parameter: `A, B: Integer` parses as one declArg with several
+            // name fields and a single type that applies to all of them.
+            let type_text = node.child_by_field_name("type").map(|t| {
+                let inner = if t.kind() == "type" {
+                    t.child(0).unwrap_or(t)
+                } else {
+                    t
+                };
+                node_text(inner, text).trim().to_string()
+            });
+            let keyword = {
+                let mut cursor = node.walk();
+                node.children(&mut cursor)
+                    .find(|c| c.kind().starts_with('k'))
+                    .map(|c| node_text(c, text).to_string())
+            };
+            let mut name_cursor = node.walk();
+            for name_node in node.children_by_field_name("name", &mut name_cursor) {
+                let name = node_text(name_node, text).to_string();
+                let signature = match (keyword.as_deref(), type_text.as_deref()) {
+                    (Some(k), Some(t)) => format!("{k} {name}: {t}"),
+                    (None, Some(t)) => format!("{name}: {t}"),
+                    (Some(k), None) => format!("{k} {name}"),
+                    (None, None) => name.clone(),
+                };
+                out.push(Decl {
+                    name,
+                    container: container.clone(),
+                    kind: SymbolKind::VARIABLE,
+                    range: range_of(node),
+                    selection_range: range_of_point_span(name_node),
+                    children: Vec::new(),
+                    node_kind: "declArg",
+                    section,
+                    is_forward: false,
+                    in_class,
+                    is_class_def: false,
+                    signature,
                 });
             }
         }
@@ -291,6 +398,7 @@ fn collect(
                     is_forward: false,
                     in_class,
                     is_class_def: false,
+                    signature: signature.clone(),
                 });
             }
         }
@@ -308,6 +416,7 @@ fn collect(
                     is_forward: false,
                     in_class,
                     is_class_def: false,
+                    signature: signature.clone(),
                 });
             }
         }
@@ -330,6 +439,7 @@ fn collect(
                     is_forward: false,
                     in_class,
                     is_class_def: false,
+                    signature: signature.clone(),
                 });
             }
         }
@@ -347,6 +457,7 @@ fn collect(
                     is_forward: false,
                     in_class,
                     is_class_def: false,
+                    signature: signature.clone(),
                 });
             }
         }
@@ -364,6 +475,7 @@ fn collect(
                     is_forward: false,
                     in_class,
                     is_class_def: false,
+                    signature: signature.clone(),
                 });
             }
         }
@@ -400,6 +512,7 @@ fn collect(
                 is_forward: false,
                 in_class,
                 is_class_def: false,
+                signature: signature.clone(),
             });
         }
         _ => {
@@ -499,10 +612,17 @@ fn to_document_symbol(decl: &Decl) -> DocumentSymbol {
         deprecated: None,
         range: decl.range,
         selection_range: decl.selection_range,
-        children: if decl.children.is_empty() {
-            None
-        } else {
-            Some(decl.children.iter().map(to_document_symbol).collect())
+        children: {
+            let kids: Vec<&Decl> = decl
+                .children
+                .iter()
+                .filter(|d| d.node_kind != "declArg")
+                .collect();
+            if kids.is_empty() {
+                None
+            } else {
+                Some(kids.into_iter().map(to_document_symbol).collect())
+            }
         },
     }
 }
@@ -516,6 +636,9 @@ pub fn document_symbols(text: &str, tree: &Tree, opts: &SymbolOptions) -> Vec<Do
 #[allow(deprecated)]
 fn flatten_info(uri: &Uri, decls: &[Decl], out: &mut Vec<SymbolInformation>) {
     for decl in decls {
+        if decl.node_kind == "declArg" {
+            continue;
+        }
         out.push(SymbolInformation {
             name: decl.name.clone(),
             kind: decl.kind,

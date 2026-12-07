@@ -87,6 +87,19 @@ pub fn implementation(
     goto_target(ctx, params, GotoKind::Implementation)
 }
 
+/// §6.4: Rust-style signature of the declaration a hover hit points at,
+/// re-extracted from the hit's own source (`var a, b: Integer = 0;`,
+/// `const C: Integer = 42;`, `type TColor = (clRed, clGreen);`; raw slice
+/// for other kinds).
+fn hit_signature(text: &str, hit: &resolver::DeclHit) -> Option<String> {
+    let (tree, _) = crate::pascal::parse::parse(text);
+    let mut flat = Vec::new();
+    crate::semantic::symbols::flatten(&crate::semantic::symbols::extract(text, &tree), &mut flat);
+    flat.into_iter()
+        .find(|d| d.range == hit.range && d.name.eq_ignore_ascii_case(&hit.name))
+        .map(|d| d.signature)
+}
+
 pub fn hover(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>, ResponseError> {
     let params: HoverParams = parse(params)?;
     let uri = params.text_document_position_params.text_document.uri;
@@ -111,6 +124,9 @@ pub fn hover(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>
         let end = resolver::position_to_offset(&text, hit.range.end);
         if let Some(slice) = text.get(start..end) {
             hint = slice.trim().to_string();
+        }
+        if let Some(signature) = hit_signature(&text, &hit) {
+            hint = signature;
         }
         docs = crate::pascal::comments::doc_comments(&text, start);
     }

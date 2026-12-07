@@ -70,15 +70,31 @@ fn session(extra: &[Value]) -> String {
 }
 
 fn session_with_options(extra: &[Value], initialization_options: Option<Value>) -> String {
+    session_full(
+        extra,
+        initialization_options,
+        SRC,
+        "file:///tmp/project/demo.pas",
+        "file:///tmp/project",
+    )
+}
+
+fn session_full(
+    extra: &[Value],
+    initialization_options: Option<Value>,
+    src: &str,
+    uri: &str,
+    root: &str,
+) -> String {
     let mut msgs = vec![
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "rootUri": "file:///tmp/project",
+            "rootUri": root,
             "capabilities": {"textDocument": {"documentSymbol": {"hierarchicalDocumentSymbolSupport": true}}},
             "initializationOptions": initialization_options.unwrap_or(json!({}))
         }}),
         json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
         json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
-            "textDocument": {"uri": "file:///tmp/project/demo.pas", "languageId": "pascal", "version": 1, "text": SRC}
+            "textDocument": {"uri": uri, "languageId": "pascal", "version": 1, "text": src}
         }}),
     ];
     msgs.extend(extra.iter().cloned());
@@ -87,10 +103,29 @@ fn session_with_options(extra: &[Value], initialization_options: Option<Value>) 
 }
 
 fn goto_request(id: i64, method: &str, line: u32, character: u32) -> Value {
+    goto_request_at(id, method, "file:///tmp/project/demo.pas", line, character)
+}
+
+fn goto_request_at(id: i64, method: &str, uri: &str, line: u32, character: u32) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": {
-        "textDocument": {"uri": "file:///tmp/project/demo.pas"},
+        "textDocument": {"uri": uri},
         "position": {"line": line, "character": character}
     }})
+}
+
+fn hover_request(id: i64, uri: &str, line: u32, character: u32) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "textDocument/hover", "params": {
+        "textDocument": {"uri": uri},
+        "position": {"line": line, "character": character}
+    }})
+}
+
+fn hover_value(out: &str, id: i64) -> String {
+    let msgs = frames(out);
+    response(&msgs, id)["result"]["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -147,6 +182,115 @@ fn hover_returns_markdown_block_with_doc_comment() {
     assert!(value.contains("```pascal\n"), "{value}");
     assert!(value.contains("\n\n---\n"), "{value}");
     assert!(value.ends_with("Does it."), "{value}");
+}
+
+// Lines (0-based):
+// 0 program Hints;
+// 1 type
+// 2   TColor = (clRed, clGreen);
+// 3 const
+// 4   MaxCount: Integer = 42;
+// 5 var
+// 6   Counter, Total: Integer = 0;
+// 7   Paint: TColor;
+// 8 begin
+// 9   Counter := MaxCount;
+// 10   Paint := clRed;
+// 11 end.
+const HINTS_SRC: &str = "program Hints;\ntype\n  TColor = (clRed, clGreen);\nconst\n  MaxCount: Integer = 42;\nvar\n  Counter, Total: Integer = 0;\n  Paint: TColor;\nbegin\n  Counter := MaxCount;\n  Paint := clRed;\nend.\n";
+
+const HINTS_URI: &str = "file:///tmp/project/hints.pas";
+
+fn hints_session(requests: &[Value]) -> String {
+    session_full(requests, None, HINTS_SRC, HINTS_URI, "file:///tmp/project")
+}
+
+#[test]
+fn hover_var_with_initializer_shows_var_signature() {
+    // Counter on line 9 (`  Counter := MaxCount;`), columns 2..9.
+    let out = hints_session(&[hover_request(2, HINTS_URI, 9, 4)]);
+    let value = hover_value(&out, 2);
+    assert!(
+        value.contains("```pascal\nvar Counter, Total: Integer = 0;\n```"),
+        "{value}"
+    );
+}
+
+#[test]
+fn hover_on_proc_param_shows_param_type() {
+    let src = "program P;\nfunction Multiply(A, B: Integer): Integer;\nbegin\n  Result := A * B;\nend;\nbegin\nend.\n";
+    let uri = "file:///tmp/project/p.pas";
+    // A in the signature (line 1, char 18) and A in the body (line 3, char 12).
+    let out = session_full(
+        &[hover_request(2, uri, 1, 18), hover_request(3, uri, 3, 12)],
+        None,
+        src,
+        uri,
+        "file:///tmp/project",
+    );
+    for id in [2, 3] {
+        let value = hover_value(&out, id);
+        assert!(
+            value.contains("```pascal\nA: Integer\n```"),
+            "id {id}: {value}"
+        );
+    }
+}
+
+#[test]
+fn hover_const_shows_const_signature() {
+    // MaxCount on line 9, columns 13..21.
+    let out = hints_session(&[hover_request(2, HINTS_URI, 9, 15)]);
+    let value = hover_value(&out, 2);
+    assert!(
+        value.contains("```pascal\nconst MaxCount: Integer = 42;\n```"),
+        "{value}"
+    );
+}
+
+#[test]
+fn hover_type_alias_shows_type_signature() {
+    // TColor on line 7 (`  Paint: TColor;`), columns 9..15.
+    let out = hints_session(&[hover_request(2, HINTS_URI, 7, 11)]);
+    let value = hover_value(&out, 2);
+    assert!(
+        value.contains("```pascal\ntype TColor = (clRed, clGreen);\n```"),
+        "{value}"
+    );
+}
+
+const HINTS_DEMO: &str = include_str!("fixtures/hints/hints-demo.pas");
+
+#[test]
+fn hover_uses_hints_fixture_unit_declarations() {
+    // Open hints-demo.pas with the hints fixture dir as workspace root so
+    // hints_fpc.pp is scanned from disk for cross-file resolution.
+    let root = format!("file://{}/tests/fixtures/hints", env!("CARGO_MANIFEST_DIR"));
+    let uri = format!("{root}/hints-demo.pas");
+    let out = session_full(
+        &[
+            // CVarExport in `WriteLn(CVarExport);` on line 18, columns 10..20.
+            hover_request(2, &uri, 18, 12),
+            // CdeclProc(1) on line 9, columns 2..11.
+            hover_request(3, &uri, 9, 4),
+        ],
+        None,
+        HINTS_DEMO,
+        &uri,
+        &root,
+    );
+    // var section of hints_fpc.pp: `var` keyword + raw declarator slice.
+    let var_value = hover_value(&out, 2);
+    assert!(
+        var_value.contains("var CVarExport: Integer; cvar;"),
+        "{var_value}"
+    );
+    // Procedures keep the raw declaration slice.
+    let proc_value = hover_value(&out, 3);
+    assert!(
+        proc_value.contains("procedure CdeclProc(X: Integer); cdecl;"),
+        "{proc_value}"
+    );
 }
 
 #[test]
@@ -256,4 +400,89 @@ fn unknown_command_is_invalid_params() {
         }}),
     ]);
     assert!(out.contains("-32602"), "{out}");
+}
+
+// --- Phase C: definition into a "system-like" unit living only on a search
+// path (fake RTL dir in a temp dir, injected via -Fu; the workspace holds
+// only the tests/fixtures/units pair).
+
+/// Fake `SysUtils` unit: declares TInterfacedObject, consumed by
+/// program-consumer.pas but present only under the fake rtl dir.
+// Lines (0-based):
+// 0 unit SysUtils;
+// 1 interface
+// 2 type
+// 3   TInterfacedObject = class(TObject)
+// 4   end;
+// 5 implementation
+// 6 end.
+const FAKE_SYSUTILS: &str = "unit SysUtils;\ninterface\ntype\n  TInterfacedObject = class(TObject)\n  end;\nimplementation\nend.\n";
+
+struct RtlFixture {
+    rtl_dir: std::path::PathBuf,
+    sysutils_uri: String,
+}
+
+fn rtl_fixture(tag: &str) -> RtlFixture {
+    let dir = std::env::temp_dir().join(format!("pascaloxide-rtl-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let rtl = dir.join("rtl");
+    std::fs::create_dir_all(&rtl).unwrap();
+    std::fs::write(rtl.join("sysutils.pp"), FAKE_SYSUTILS).unwrap();
+    let sysutils_uri = format!("file://{}", rtl.join("sysutils.pp").display());
+    RtlFixture {
+        rtl_dir: rtl,
+        sysutils_uri,
+    }
+}
+
+impl Drop for RtlFixture {
+    fn drop(&mut self) {
+        if let Some(parent) = self.rtl_dir.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+}
+
+const CONSUMER_SRC: &str = include_str!("fixtures/units/program-consumer.pas");
+
+#[test]
+fn definition_into_search_path_only_unit() {
+    let rtl = rtl_fixture("nav");
+    let root = format!("file://{}/tests/fixtures/units", env!("CARGO_MANIFEST_DIR"));
+    let uri = format!("{root}/program-consumer.pas");
+    // -Fu<fake rtl> puts SysUtils on the unit search path; it never appears
+    // under the workspace root, so only the UnitCache-based scan can find it.
+    let options = json!({"fpcOptions": [format!("-Fu{}", rtl.rtl_dir.display())]});
+    // TInterfacedObject in `class(TInterfacedObject, ILogger)` on line 13.
+    let out = session_full(
+        &[goto_request_at(2, "textDocument/definition", &uri, 13, 30)],
+        Some(options),
+        CONSUMER_SRC,
+        &uri,
+        &root,
+    );
+    let msgs = frames(&out);
+    let result = &response(&msgs, 2)["result"];
+    assert_eq!(result["uri"], json!(rtl.sysutils_uri), "{result}");
+    // The interface declaration of TInterfacedObject is on line 3 of the
+    // fake sysutils.pp.
+    assert_eq!(result["range"]["start"]["line"], json!(3), "{result}");
+}
+
+#[test]
+fn hover_into_search_path_only_unit() {
+    let rtl = rtl_fixture("hover");
+    let root = format!("file://{}/tests/fixtures/units", env!("CARGO_MANIFEST_DIR"));
+    let uri = format!("{root}/program-consumer.pas");
+    let options = json!({"fpcOptions": [format!("-Fu{}", rtl.rtl_dir.display())]});
+    let out = session_full(
+        &[hover_request(2, &uri, 13, 30)],
+        Some(options),
+        CONSUMER_SRC,
+        &uri,
+        &root,
+    );
+    let value = hover_value(&out, 2);
+    assert!(value.contains("TInterfacedObject"), "{value}");
 }
