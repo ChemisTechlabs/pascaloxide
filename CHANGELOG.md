@@ -19,3 +19,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Semantic engine: unit cache with uses/include resolution, distinct definition/declaration/implementation, `excludeSymbols`/`overloadPolicy`, completion kind mapping with `name($0)` snippets, hover doc comments
 - `pascaloxide-wasm` binary for wasm32-wasip2 (WASI CLI form; WIT component entry scaffold behind the `wit-entry` feature)
 - Test suites: types/serde absent-vs-null, diagnostics, transport, commands, CLI, config, completion, references
+- Removed the GPL-licensed Lazarus `CodeToolManager.pas` parser fixture; Pascal fixtures now come from the BSD-3-Clause tree-sitter-pascal repo or are original (see `tests/fixtures/README.md`)

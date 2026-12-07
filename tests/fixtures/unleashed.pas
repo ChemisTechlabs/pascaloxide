@@ -69,6 +69,5 @@ initialization
   counter := 0;
   defer
     WriteLn('cleanup');
-
 finalization
 end.

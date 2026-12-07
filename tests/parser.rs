@@ -4,8 +4,9 @@ use pascaloxide::pascal::parse::parse;
 fn grammar_examples_parse_without_errors() {
     for file in [
         "foo.pas",
-        "anon.pas",
-        "codetoolmanager.pas",
+        "lambdas.pas",
+        "declarations.pp",
+        "preprocessor_unit.pp",
         "unleashed.pas",
     ] {
         let path = format!("tests/fixtures/{file}");
