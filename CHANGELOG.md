@@ -20,3 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pascaloxide-wasm` binary for wasm32-wasip2 (WASI CLI form; WIT component entry scaffold behind the `wit-entry` feature)
 - Test suites: types/serde absent-vs-null, diagnostics, transport, commands, CLI, config, completion, references
 - Removed the GPL-licensed Lazarus `CodeToolManager.pas` parser fixture; Pascal fixtures now come from the BSD-3-Clause tree-sitter-pascal repo or are original (see `tests/fixtures/README.md`)
+- Descriptive parse errors (`unexpected <kind> '<text>'`, `expected <kind>`) with source-line caret in `check` output
+- Diagnostics republished on `didChange`/`didSave` (`openClose` + `save` advertised); warnings for unused uses-clause units (code 2) and undeclared identifiers (code 3); messages use workspace-relative paths
+- Rust-style hover signatures for var/const/type declarations, parameter types (`A: Integer`), and `static` vars; hover docs hint includes the source file
+- Completion item `detail` shows the declared type (name and type only; source file stays in the hover hint)
+- Definition/references/hover resolve RTL/LCL units via search paths, with native FPCDIR/LAZARUSDIR probing and dotted Delphi-namespace unit names (`A.B` -> `a/b.pas`)
+- Pascal fixtures consolidated on the tree-sitter-pascal examples and formatted with `pascaloxide format`
