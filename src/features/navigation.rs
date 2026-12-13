@@ -117,6 +117,7 @@ pub fn hover(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>
     // Smart hint: the declaration's own source text (§6.4).
     let mut hint = name.clone();
     let mut docs = String::new();
+    let mut source_file: Option<String> = None;
     if let Some(hit) = resolver::find_declaration_hit(ctx, &uri, &name)
         && let Some(text) = resolver::source_text(ctx, &hit.uri)
     {
@@ -129,8 +130,14 @@ pub fn hover(ctx: &ServerContext, params: Option<Value>) -> Result<Option<Value>
             hint = signature;
         }
         docs = crate::pascal::comments::doc_comments(&text, start);
+        source_file = Some(ctx.display_path(&hit.uri));
     }
-    let value = format!("```pascal\n{hint}\n```\n\n---\n{docs}");
+    // The docs hint carries the full description and the source file; the
+    // completion item only shows name + type.
+    let mut value = format!("```pascal\n{hint}\n```\n\n---\n{docs}");
+    if let Some(f) = source_file {
+        value.push_str(&format!("\n\nSource: {f}"));
+    }
     let result = Hover {
         contents: HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,

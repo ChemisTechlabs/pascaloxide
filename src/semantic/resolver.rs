@@ -348,6 +348,7 @@ pub struct Ident {
     pub detail: String,
     pub kind: SymbolKind,
     pub is_unit: bool,
+    pub type_name: Option<String>,
 }
 
 fn split_name(name: &str, container: Option<&str>) -> (String, Option<String>) {
@@ -358,21 +359,24 @@ fn split_name(name: &str, container: Option<&str>) -> (String, Option<String>) {
     }
 }
 
-fn detail_of(label: &str, container: Option<&str>, kind: SymbolKind, file: &str) -> String {
+/// Completion `detail`: the declared type when known (name is the label);
+/// enum members keep their enum, units keep "Unit <name>". The source file
+/// is intentionally NOT here — it belongs to the hover/docs hint only.
+fn detail_of(
+    label: &str,
+    container: Option<&str>,
+    kind: SymbolKind,
+    type_name: Option<&str>,
+) -> String {
     if kind == SymbolKind::ENUM_MEMBER {
         format!("Enum ({})", container.unwrap_or(""))
+    } else if let Some(t) = type_name {
+        t.to_string()
     } else if let Some(c) = container {
-        format!("{c}.{label} ({file})")
+        format!("{c}.{label}")
     } else {
-        format!("{label} ({file})")
+        label.to_string()
     }
-}
-
-fn file_name(uri: &Uri) -> String {
-    PathBuf::from(uri.path().as_str())
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| uri.path().as_str().to_string())
 }
 
 /// Gather identifiers from the current document plus its directly used
@@ -385,16 +389,16 @@ pub fn gather_idents(ctx: &ServerContext, uri: &Uri) -> Vec<Ident> {
     let Some(tree) = &doc.tree else {
         return out;
     };
-    let current_file = file_name(uri);
     let mut flat = Vec::new();
     symbols::flatten(&symbols::extract(&doc.text, tree), &mut flat);
     for d in &flat {
         let (label, container) = split_name(&d.name, d.container.as_deref());
         out.push(Ident {
-            detail: detail_of(&label, container.as_deref(), d.kind, &current_file),
+            detail: detail_of(&label, container.as_deref(), d.kind, d.type_name.as_deref()),
             label,
             kind: d.kind,
             is_unit: false,
+            type_name: d.type_name.clone(),
         });
     }
     let mut cache = unit_cache(ctx);
@@ -404,6 +408,7 @@ pub fn gather_idents(ctx: &ServerContext, uri: &Uri) -> Vec<Ident> {
             label: unit_name.clone(),
             kind: SymbolKind::MODULE,
             is_unit: true,
+            type_name: None,
         });
         let Some(path) = cache.load_unit(&unit_name) else {
             continue;
@@ -414,19 +419,16 @@ pub fn gather_idents(ctx: &ServerContext, uri: &Uri) -> Vec<Ident> {
         let Some(unit_text) = cache.text(&path).map(str::to_string) else {
             continue;
         };
-        let unit_file = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
         let mut uflat = Vec::new();
         symbols::flatten(&symbols::extract(&unit_text, &unit_tree), &mut uflat);
         for d in &uflat {
             let (label, container) = split_name(&d.name, d.container.as_deref());
             out.push(Ident {
-                detail: detail_of(&label, container.as_deref(), d.kind, &unit_file),
+                detail: detail_of(&label, container.as_deref(), d.kind, d.type_name.as_deref()),
                 label,
                 kind: d.kind,
                 is_unit: false,
+                type_name: d.type_name.clone(),
             });
         }
     }

@@ -168,8 +168,11 @@ fn completion_details() {
             .to_string()
     };
     assert_eq!(detail("SysUtils"), "Unit SysUtils");
-    assert_eq!(detail("DoIt"), "TThing.DoIt (comp.pas)");
-    assert_eq!(detail("F"), "TRec.F (comp.pas)");
+    // Declared items show name (label) + type (detail); the source file is
+    // not part of the completion item.
+    assert_eq!(detail("DoIt"), "TThing.DoIt");
+    assert_eq!(detail("F"), "integer");
+    assert_eq!(detail("G"), "integer");
     assert_eq!(detail("clRed"), "Enum (TColor)");
 }
 

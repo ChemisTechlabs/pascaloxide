@@ -12,33 +12,6 @@ use crate::pascal::parse;
 use crate::semantic::{resolver, units::UnitCache};
 use crate::server::context::ServerContext;
 
-/// Rust/cargo-style display path: relative to the workspace root when the
-/// file is under it (longest matching root wins), absolute path otherwise.
-fn display_path(ctx: &ServerContext, uri: &Uri) -> String {
-    let path = uri.path().as_str();
-    let mut roots: Vec<&str> = ctx
-        .workspace_folders
-        .iter()
-        .map(|u| u.path().as_str())
-        .collect();
-    if let Some(root) = &ctx.root_uri {
-        roots.push(root.path().as_str());
-    }
-    let mut best: Option<(&str, usize)> = None;
-    for root in roots {
-        let root = root.trim_end_matches('/');
-        if let Some(rest) = path.strip_prefix(root).and_then(|r| r.strip_prefix('/'))
-            && best.is_none_or(|(_, len)| root.len() > len)
-        {
-            best = Some((rest, root.len()));
-        }
-    }
-    match best {
-        Some((rest, _)) => rest.to_string(),
-        None => path.to_string(),
-    }
-}
-
 pub fn check_and_publish<R: std::io::Read, W: Write>(
     ctx: &mut ServerContext,
     transport: &mut Transport<R, W>,
@@ -47,7 +20,7 @@ pub fn check_and_publish<R: std::io::Read, W: Write>(
     if !ctx.settings.check_syntax {
         return;
     }
-    let file = display_path(ctx, uri);
+    let file = ctx.display_path(uri);
     let (text, tree, errors) = {
         let Some(doc) = ctx.documents.get_mut(uri) else {
             return;

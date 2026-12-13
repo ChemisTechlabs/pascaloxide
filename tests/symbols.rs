@@ -267,6 +267,13 @@ fn signature_var_split_declarators_are_per_declarator() {
 }
 
 #[test]
+fn signature_of_static_var_in_var_section() {
+    let src = "program P;\nvar\n  counter: Integer;\n  static shared: Int128 = 0;\nbegin\nend.\n";
+    assert_eq!(signature_of(src, "shared"), "static shared: Int128 = 0;");
+    assert_eq!(signature_of(src, "counter"), "var counter: Integer;");
+}
+
+#[test]
 fn signature_of_proc_params_includes_type() {
     let src = "unit S;\ninterface\nfunction Multiply(A, B: Integer): Integer;\nprocedure Log(const Msg: string);\nimplementation\nend.\n";
     // `A, B: Integer` is one declArg whose type applies to both names.

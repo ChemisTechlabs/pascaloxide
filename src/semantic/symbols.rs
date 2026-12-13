@@ -47,6 +47,9 @@ pub struct Decl {
     /// (`var a, b: Integer = 0;`, `const C: Integer = 42;`,
     /// `type TColor = (clRed, clGreen);`); raw trimmed node slice otherwise.
     pub signature: String,
+    /// Declared type text (`Integer` in `var x: Integer;`, return type of a
+    /// function), used as the completion `detail`.
+    pub type_name: Option<String>,
 }
 
 /// Filtering/naming options derived from settings (`excludeSymbols`,
@@ -167,11 +170,29 @@ fn section_keyword(node: Node, text: &str) -> Option<String> {
 fn signature_of(node: Node, text: &str) -> String {
     let slice = node_text(node, text).trim();
     match node.kind() {
-        "declVar" | "declConst" | "declType" => match section_keyword(node, text) {
+        "declVar" | "declStaticVar" | "declConst" | "declType" => match section_keyword(node, text)
+        {
             Some(keyword) => format!("{keyword} {slice}"),
             None => slice.to_string(),
         },
         _ => slice.to_string(),
+    }
+}
+
+/// Declared type text of a declaration node: the `type` field (unwrapped from
+/// the `type` wrapper when present), trimmed. Return type for declProc.
+fn type_text_of(node: Node, text: &str) -> Option<String> {
+    let field = node.child_by_field_name("type")?;
+    let inner = if field.kind() == "type" {
+        field.child(0).unwrap_or(field)
+    } else {
+        field
+    };
+    let t = node_text(inner, text).trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
     }
 }
 
@@ -265,6 +286,7 @@ fn collect(
 ) {
     let container = container.map(str::to_string);
     let signature = signature_of(node, text);
+    let type_name = type_text_of(node, text);
     match node.kind() {
         "declType" => {
             let kind = type_kind(node);
@@ -298,6 +320,7 @@ fn collect(
                     in_class,
                     is_class_def: class_def,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
@@ -339,20 +362,14 @@ fn collect(
                     in_class,
                     is_class_def: false,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
         "declArg" => {
             // Parameter: `A, B: Integer` parses as one declArg with several
             // name fields and a single type that applies to all of them.
-            let type_text = node.child_by_field_name("type").map(|t| {
-                let inner = if t.kind() == "type" {
-                    t.child(0).unwrap_or(t)
-                } else {
-                    t
-                };
-                node_text(inner, text).trim().to_string()
-            });
+            let type_text = type_text_of(node, text);
             let keyword = {
                 let mut cursor = node.walk();
                 node.children(&mut cursor)
@@ -381,6 +398,7 @@ fn collect(
                     in_class,
                     is_class_def: false,
                     signature,
+                    type_name: type_text.clone(),
                 });
             }
         }
@@ -399,6 +417,7 @@ fn collect(
                     in_class,
                     is_class_def: false,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
@@ -417,10 +436,11 @@ fn collect(
                     in_class,
                     is_class_def: false,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
-        "declVar" => {
+        "declVar" | "declStaticVar" => {
             let kind = if in_class {
                 SymbolKind::FIELD
             } else {
@@ -434,12 +454,17 @@ fn collect(
                     range: range_of(node),
                     selection_range: sel,
                     children: Vec::new(),
-                    node_kind: "declVar",
+                    node_kind: if node.kind() == "declStaticVar" {
+                        "declStaticVar"
+                    } else {
+                        "declVar"
+                    },
                     section,
                     is_forward: false,
                     in_class,
                     is_class_def: false,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
@@ -458,6 +483,7 @@ fn collect(
                     in_class,
                     is_class_def: false,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
@@ -476,6 +502,7 @@ fn collect(
                     in_class,
                     is_class_def: false,
                     signature: signature.clone(),
+                    type_name: type_name.clone(),
                 });
             }
         }
@@ -513,6 +540,7 @@ fn collect(
                 in_class,
                 is_class_def: false,
                 signature: signature.clone(),
+                type_name: type_name.clone(),
             });
         }
         _ => {

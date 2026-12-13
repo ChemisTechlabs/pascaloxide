@@ -181,7 +181,9 @@ fn hover_returns_markdown_block_with_doc_comment() {
         .unwrap();
     assert!(value.contains("```pascal\n"), "{value}");
     assert!(value.contains("\n\n---\n"), "{value}");
-    assert!(value.ends_with("Does it."), "{value}");
+    assert!(value.contains("Does it."), "{value}");
+    // Docs hint also carries the source file (relative to the workspace root).
+    assert!(value.contains("Source: demo.pas"), "{value}");
 }
 
 // Lines (0-based):
@@ -214,6 +216,27 @@ fn hover_var_with_initializer_shows_var_signature() {
         value.contains("```pascal\nvar Counter, Total: Integer = 0;\n```"),
         "{value}"
     );
+}
+
+#[test]
+fn hover_static_var_shows_full_declaration_and_source_file() {
+    let src = "program P;\nvar\n  static shared: Int128 = 0;\nbegin\n  shared := 1;\nend.\n";
+    let uri = "file:///tmp/project/p.pas";
+    // `shared` in the body (line 4, char 2).
+    let out = session_full(
+        &[hover_request(2, uri, 4, 2)],
+        None,
+        src,
+        uri,
+        "file:///tmp/project",
+    );
+    let value = hover_value(&out, 2);
+    assert!(
+        value.contains("```pascal\nstatic shared: Int128 = 0;\n```"),
+        "{value}"
+    );
+    // The docs hint carries the source file (relative to the root).
+    assert!(value.contains("Source: p.pas"), "{value}");
 }
 
 #[test]
@@ -324,9 +347,10 @@ fn completion_uses_snippet_insert_text() {
         .expect("DoIt item");
     assert_eq!(doit["insertText"], json!("DoIt($0)"));
     assert_eq!(doit["insertTextFormat"], json!(2));
-    // Method kind (CompletionItemKind.Method = 2) with Container.ident detail.
+    // Method kind (CompletionItemKind.Method = 2); detail is name/container
+    // only — the source file lives in the hover docs hint.
     assert_eq!(doit["kind"], json!(2));
-    assert_eq!(doit["detail"], json!("TThing.DoIt (demo.pas)"));
+    assert_eq!(doit["detail"], json!("TThing.DoIt"));
 }
 
 #[test]
