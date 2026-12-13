@@ -8,13 +8,13 @@
 //   Compiles as a unit via hints-demo.pas:
 //       fpc -B hints-demo.pas
 //   Notes: `alias` is not allowed in the interface section (FPC), and
-//   `index` on external declarations is not supported under Darwin. 
+//   `index` on external declarations is not supported under Darwin.
 unit hints_fpc;
 
 interface
 
 var
-  CVarExport: Integer; cvar;
+CVarExport: Integer; cvar;
 
 procedure CdeclProc(X: Integer); cdecl;
 procedure StdcallProc(X: Integer); stdcall;
@@ -81,7 +81,7 @@ begin
 end;
 
 { alias/public/cdecl are only allowed in the implementation section;
-  standalone directive chain form: }
+standalone directive chain form: }
 procedure AliasedImpl; public; alias: '_ALIASED'; cdecl;
 begin
 end;

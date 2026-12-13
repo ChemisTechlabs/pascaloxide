@@ -13,27 +13,27 @@ unit pascocoa_demo;
 interface
 
 type
-  NSObject = objcclass external name 'NSObject'
-  public
-    procedure release; message 'release';
-  end;
+NSObject = objcclass external name 'NSObject'
+public
+procedure release; message 'release';
+end;
 
-  NSString = objcclass(NSObject)
-  public
-    function length: Integer; message 'length';
-  end;
+NSString = objcclass(NSObject)
+public
+function length: Integer; message 'length';
+end;
 
-  NSCalculatorDelegate = objcprotocol external name 'NSCalculatorDelegate'
-    required
-      procedure calculatorDidCompute(calc: Pointer; value: Double); message 'calculator:didCompute:';
-    optional
-      function calculatorName: NSString; message 'calculatorName';
-  end;
+NSCalculatorDelegate = objcprotocol external name 'NSCalculatorDelegate'
+required
+procedure calculatorDidCompute(calc: Pointer; value: Double); message 'calculator:didCompute:';
+optional
+function calculatorName: NSString; message 'calculatorName';
+end;
 
-  NSCalculator = objccategory(NSObject)
-  public
-    function add(A, B: Double): Double; message 'add::';
-  end;
+NSCalculator = objccategory(NSObject)
+public
+function add(A, B: Double): Double; message 'add::';
+end;
 
 implementation
 

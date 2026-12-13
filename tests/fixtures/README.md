@@ -33,8 +33,8 @@ Imported from the
 [tree-sitter-pascal](https://github.com/ChemisTechlabs/tree-sitter-pascal)
 grammar repository (BSD-3-Clause), rev
 `a25e6cd531a16a2a33a5b97b59068b25b24665a6` — byte-identical to upstream except
-`expressions.pas` (one trailing-whitespace line inside a comment). One line
-per group:
+`expressions.pas` (one trailing-whitespace line inside a comment). All files
+have since been reformatted with `pascaloxide format`. One line per group:
 
 - root files (`program.pas`, `statements.pas`, `expressions.pas`, `literals.pas`, `library.lpr`, `sql-strings.pas`, `demo.lpr`, `unleashed.pas`, `justfile`) — upstream `test/fixtures/`, rev a25e6cd…
 - `oop/` — upstream `test/fixtures/oop/`, rev a25e6cd…

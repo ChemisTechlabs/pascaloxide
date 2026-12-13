@@ -11,43 +11,43 @@
 program rtti_delphi;
 
 type
-  [Serializable]
-  TPoint = record
-    X, Y: Double;
-  end;
+[Serializable]
+TPoint = record
+X, Y: Double;
+end;
 
-  [Table('users')]
-  TUser = class(TObject)
-  private
-    FName: String;
-    class var FCount: Integer;
-    class property Count: Integer read FCount;
-  public
-    [ReadOnly]
-    property Name: String read FName write FName;
-    [MyAttr(42, 'tag')]
-    procedure Save(const Data: String); virtual;
-  end;
+[Table('users')]
+TUser = class(TObject)
+private
+FName: String;
+class var FCount: Integer;
+class property Count: Integer read FCount;
+public
+[ReadOnly]
+property Name: String read FName write FName;
+[MyAttr(42, 'tag')]
+procedure Save(const Data: String); virtual;
+end;
 
-  TAbstract = class abstract(TObject)
-    procedure Work; virtual; abstract;
-  end;
+TAbstract = class abstract(TObject)
+procedure Work; virtual; abstract;
+end;
 
-  [TMyAttribute(1234)]
-  TColor = (clRed, clGreen, clBlue);
+[TMyAttribute(1234)]
+TColor = (clRed, clGreen, clBlue);
 
-  IGreeter = dispinterface
-    ['{B2C3D4E5-F6A7-8901-BCDE-F12345678901}']
-    procedure Greet; dispid 1;
-    property Name: String read GetName write SetName; dispid 2;
-  end;
+IGreeter = dispinterface
+['{B2C3D4E5-F6A7-8901-BCDE-F12345678901}']
+procedure Greet; dispid 1;
+property Name: String read GetName write SetName; dispid 2;
+end;
 
-  TStrict = class(TObject)
-  strict private
-    FHidden: Integer;
-  strict protected
-    function GetHidden: Integer;
-  end;
+TStrict = class(TObject)
+strict private
+FHidden: Integer;
+strict protected
+function GetHidden: Integer;
+end;
 
 procedure TUser.Save(const Data: String);
 begin
@@ -60,8 +60,8 @@ begin
 end;
 
 var
-  [TMyAttribute]
-  GlobalCounter: Integer;
+[TMyAttribute]
+GlobalCounter: Integer;
 
 begin
 end.

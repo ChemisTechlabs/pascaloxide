@@ -2,59 +2,59 @@
 //  Grammar + LSP fixture: unit with interface/implementation/initialization/
 //   finalization sections. Cross-unit LSP scenarios (go-to-definition, references,
 //   hover) target this unit from program-consumer.pas and demo.lpr.
-//   Compiles with: fpc -B -FU. unit-geometry.pp 
+//   Compiles with: fpc -B -FU. unit-geometry.pp
 unit unit_geometry;
 
 interface
 
 uses
-  SysUtils, Classes;
+SysUtils, Classes;
 
 const
-  VersionMajor = 1;
-  VersionMinor = 2;
+VersionMajor = 1;
+VersionMinor = 2;
 
 type
-  TPoint = record
-    X, Y: Double;
-  end;
+TPoint = record
+X, Y: Double;
+end;
 
-  TShape = class(TObject)
-  private
-    FName: String;
-  protected
-    function GetArea: Double; virtual; abstract;
-  public
-    constructor Create(const AName: String);
-    property Name: String read FName write FName;
-    property Area: Double read GetArea;
-  end;
+TShape = class(TObject)
+private
+FName: String;
+protected
+function GetArea: Double; virtual; abstract;
+public
+constructor Create(const AName: String);
+property Name: String read FName write FName;
+property Area: Double read GetArea;
+end;
 
-  TCircle = class(TShape)
-  private
-    FRadius: Double;
-  protected
-    function GetArea: Double; override;
-  public
-    constructor Create(const AName: String; ARadius: Double);
-    property Radius: Double read FRadius write FRadius;
-  end;
+TCircle = class(TShape)
+private
+FRadius: Double;
+protected
+function GetArea: Double; override;
+public
+constructor Create(const AName: String; ARadius: Double);
+property Radius: Double read FRadius write FRadius;
+end;
 
-  ILogger = interface
-    ['{8F4B2C1A-9E3D-4A7B-B5C6-1D2E3F4A5B6C}']
-    procedure Log(const Msg: String);
-  end;
+ILogger = interface
+['{8F4B2C1A-9E3D-4A7B-B5C6-1D2E3F4A5B6C}']
+procedure Log(const Msg: String);
+end;
 
 procedure RegisterLogger(ALogger: ILogger);
 function Distance(const A, B: TPoint): Double;
 
 var
-  DefaultLogger: ILogger;
+DefaultLogger: ILogger;
 
 implementation
 
 var
-  Logger: ILogger;
+Logger: ILogger;
 
 procedure RegisterLogger(ALogger: ILogger);
 begin
@@ -88,9 +88,9 @@ begin
 end;
 
 initialization
-  DefaultLogger := nil;
+DefaultLogger := nil;
 
 finalization
-  Logger := nil;
+Logger := nil;
 
 end.

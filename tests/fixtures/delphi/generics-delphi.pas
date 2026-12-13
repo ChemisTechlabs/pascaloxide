@@ -9,23 +9,23 @@
 program generics_delphi;
 
 type
-  TList<T> = class(TObject)
-  private
-    FItems: array of T;
-    function GetItem(Index: Integer): T;
-  public
-    procedure Add(const Item: T);
-    property Items[Index: Integer]: T read GetItem;
-  end;
+TList<T> = class(TObject)
+private
+FItems: array of T;
+function GetItem(Index: Integer): T;
+public
+procedure Add(const Item: T);
+property Items[Index: Integer]: T read GetItem;
+end;
 
-  // multiple params with a named constraint
-  TMap<K; V: IInterface> = class(TObject)
-  public
-    procedure Put(const Key: K; const Value: V);
-  end;
+// multiple params with a named constraint
+TMap<K; V: IInterface> = class(TObject)
+public
+procedure Put(const Key: K; const Value: V);
+end;
 
-  // generic routine
-  function Identity<T>(const Value: T): T; forward;
+// generic routine
+function Identity<T>(const Value: T): T; forward;
 
 procedure TList<T>.Add(const Item: T);
 begin
@@ -49,14 +49,14 @@ begin
 end;
 
 var
-  Ints: TList<Integer>;
+Ints: TList<Integer>;
 begin
   Ints := TList<Integer>.Create;
   try
     Ints.Add(1);
     WriteLn(Ints[0]);
   finally
-    Ints.Free;
-  end;
-  WriteLn(Identity<Integer>(42));
+  Ints.Free;
+end;
+WriteLn(Identity<Integer>(42));
 end.

@@ -12,7 +12,7 @@ unit preprocessor_unit;
 interface
 
 uses
-  SysUtils;
+SysUtils;
 
 /// Doc comment on the interface routine.
 function FeatureName: String;
@@ -21,20 +21,20 @@ implementation
 
 function FeatureName: String;
 begin
-{$IFDEF USE_FEATURE}
+  {$IFDEF USE_FEATURE}
   Result := 'feature-on';
-{$ELSE}
+  {$ELSE}
   Result := 'feature-off';
-{$ENDIF}
+  {$ENDIF}
 end;
 
 procedure Nested;
 begin
-{$IFDEF FPC}
+  {$IFDEF FPC}
   WriteLn('fpc');
-{$ELSE}
+  {$ELSE}
   WriteLn('not fpc');
-{$ENDIF}
+  {$ENDIF}
 end;
 
 procedure WholeBody;
@@ -49,10 +49,10 @@ end;
 {$ENDIF}
 
 initialization
-  { block comment in initialization }
-  (* another block comment *)
-  // line comment
-  Nested;
-  WholeBody;
+{ block comment in initialization }
+(* another block comment *)
+// line comment
+Nested;
+WholeBody;
 
 end.

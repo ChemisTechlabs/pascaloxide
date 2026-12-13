@@ -1,3 +1,3 @@
 { Sample project include file. }
 const
-  MagicNumber = 42;
+MagicNumber = 42;

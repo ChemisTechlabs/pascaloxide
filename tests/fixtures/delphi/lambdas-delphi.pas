@@ -7,8 +7,8 @@
 program lambdas_delphi;
 
 type
-  TIntFunc = reference to function(X: Integer): Integer;
-  TNotify = reference to procedure(const Msg: String);
+TIntFunc = reference to function(X: Integer): Integer;
+TNotify = reference to procedure(const Msg: String);
 
 function Apply(Fn: TIntFunc; Value: Integer): Integer;
 begin
@@ -17,29 +17,29 @@ end;
 
 procedure RunAll(Handlers: array of TNotify);
 var
-  H: TNotify;
+H: TNotify;
 begin
   for H in Handlers do
-    H('ping');
+  H('ping');
 end;
 
 var
-  Doubler: TIntFunc;
+Doubler: TIntFunc;
   Factor: Integer;
-begin
-  Factor := 2;
-  Doubler := function(X: Integer): Integer
-    begin
-      Result := X * Factor;
-    end;
-  WriteLn(Apply(Doubler, 21));
+  begin
+    Factor := 2;
+    Doubler := function(X: Integer): Integer
+      begin
+        Result := X * Factor;
+      end;
+      WriteLn(Apply(Doubler, 21));
 
-  RunAll([procedure(const Msg: String)
-    begin
-      WriteLn('a: ', Msg);
-    end,
-    procedure(const Msg: String)
-    begin
-      WriteLn('b: ', Msg);
-    end]);
-end.
+      RunAll([procedure(const Msg: String)
+      begin
+        WriteLn('a: ', Msg);
+      end,
+      procedure(const Msg: String)
+      begin
+        WriteLn('b: ', Msg);
+      end]);
+    end.

@@ -3,18 +3,18 @@
 //   Drives pasls cross-unit go-to-definition / references / hover on
 //   TPoint, TCircle, Distance, RegisterLogger.
 //   Compiles with: fpc -B program-consumer.pas  (unit_geometry.pp must be
-//   in the same directory or on the unit path) 
+//   in the same directory or on the unit path)
 program program_consumer;
 
 uses
-  SysUtils,
-  unit_geometry;
+SysUtils,
+unit_geometry;
 
 type
-  TConsoleLogger = class(TInterfacedObject, ILogger)
-  public
-    procedure Log(const Msg: String);
-  end;
+TConsoleLogger = class(TInterfacedObject, ILogger)
+public
+procedure Log(const Msg: String);
+end;
 
 procedure TConsoleLogger.Log(const Msg: String);
 begin
@@ -22,8 +22,8 @@ begin
 end;
 
 var
-  Origin, Target: TPoint;
-  Circle: TCircle;
+Origin, Target: TPoint;
+Circle: TCircle;
 begin
   RegisterLogger(TConsoleLogger.Create);
   Origin := Default(TPoint);
@@ -35,6 +35,6 @@ begin
   try
     WriteLn(Circle.Name, ' area: ', Circle.Area:0:4);
   finally
-    Circle.Free;
-  end;
+  Circle.Free;
+end;
 end.

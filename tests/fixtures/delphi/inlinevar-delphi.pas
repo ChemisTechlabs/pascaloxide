@@ -8,10 +8,10 @@
 program inlinevar_delphi;
 
 type
-  TIntFunc = function(X: Integer): Integer;
+TIntFunc = function(X: Integer): Integer;
 
 var
-  Total: Integer;
+Total: Integer;
 
 begin
   var greeting: String;
@@ -19,12 +19,12 @@ begin
   WriteLn(greeting);
 
   for var i := 1 to 5 do
-    Total := Total + i;
+  Total := Total + i;
 
   var square: TIntFunc;
   square := function(X: Integer): Integer
-    begin
-      Result := X * X;
-    end;
+  begin
+    Result := X * X;
+  end;
   WriteLn(square(Total));
 end.

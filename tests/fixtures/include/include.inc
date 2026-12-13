@@ -4,13 +4,13 @@
 // $I include.inc
 //   See uses-include.pas, which compiles with: fpc -B uses-include.pas
 const
-  IncMagic = 1337;
+IncMagic = 1337;
 
 type
-  TIncEnum = (ieOne, ieTwo);
+TIncEnum = (ieOne, ieTwo);
 
 var
-  IncCounter: Integer;
+IncCounter: Integer;
 
 procedure IncBump;
 begin

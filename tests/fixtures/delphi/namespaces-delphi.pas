@@ -9,8 +9,8 @@ unit Acme.Core.Utils;
 interface
 
 uses
-  System.SysUtils,
-  Acme.Core.Types;
+System.SysUtils,
+Acme.Core.Types;
 
 function Shout(const S: String): String;
 

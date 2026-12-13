@@ -4,7 +4,7 @@
 program preprocessor_demo;
 
 uses
-  preprocessor_unit;
+preprocessor_unit;
 
 begin
   WriteLn(FeatureName);

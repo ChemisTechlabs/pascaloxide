@@ -18,13 +18,13 @@ begin
 end;
 
 exports
-  Add name 'pascal_add'
+Add name 'pascal_add'
 {$IFNDEF DARWIN}
-  , Multiply index 2
+, Multiply index 2
 {$ELSE}
-  , Multiply name 'pascal_multiply'
+, Multiply name 'pascal_multiply'
 {$ENDIF}
-  ;
+;
 
 begin
 end.

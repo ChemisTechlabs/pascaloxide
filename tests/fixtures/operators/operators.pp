@@ -2,15 +2,15 @@
 //  Grammar fixture: operator overloads (FPC objfpc mode).
 //   Covers: `operator` declarations with typed args and result, implicit
 //   conversions, use of overloaded + - * = <>.
-//   Compiles with: fpc -B -FU. operators.pp 
+//   Compiles with: fpc -B -FU. operators.pp
 unit operators;
 
 interface
 
 type
-  TVector = record
-    X, Y: Double;
-  end;
+TVector = record
+X, Y: Double;
+end;
 
 operator + (const A, B: TVector): TVector;
 operator - (const A, B: TVector): TVector;

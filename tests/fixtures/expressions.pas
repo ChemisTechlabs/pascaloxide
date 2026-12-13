@@ -8,16 +8,16 @@
 program expressions;
 
 uses
-  SysUtils, Classes;
+SysUtils, Classes;
 
 type
-  TBase = class(TObject)
-    procedure Speak; virtual;
-  end;
+TBase = class(TObject)
+procedure Speak; virtual;
+end;
 
-  TDerived = class(TBase)
-    procedure Speak; override;
-  end;
+TDerived = class(TBase)
+procedure Speak; override;
+end;
 
 procedure TBase.Speak;
 begin
@@ -31,12 +31,12 @@ begin
 end;
 
 var
-  A, B, C: Integer;
-  R: Double;
-  P: ^Integer;
-  Obj: TBase;
-  SetA, SetB: set of Byte;
-  List: TStringList;
+A, B, C: Integer;
+R: Double;
+P: ^Integer;
+Obj: TBase;
+SetA, SetB: set of Byte;
+List: TStringList;
 begin
   A := 10;
   B := 3;
@@ -45,7 +45,7 @@ begin
 
   { comparison }
   if (A > B) and (A <> B) and (A >= B) and (B < A) and (B <= A) and (A = 10) then
-    WriteLn('cmp');
+  WriteLn('cmp');
 
   { arithmetic / bitwise }
   C := A + B - A * B div B mod B;
@@ -57,14 +57,14 @@ begin
   SetA := [1, 2, 3, 5..9];
   SetB := [2, 4] + SetA - [4];
   if (2 in SetB) and not (4 in SetB) then
-    WriteLn('set');
+  WriteLn('set');
   if (SetA * SetB <> []) or (SetA >= [1, 2]) xor False then
-    WriteLn('logic');
+  WriteLn('logic');
 
   { unary }
   C := -A + +B;
   if @C <> nil then
-    WriteLn('addr');
+  WriteLn('addr');
 
   { deref, subscript, call, dot }
   WriteLn(P^);
@@ -74,20 +74,20 @@ begin
     List[0] := 'y';
     WriteLn(List.Count, List[0]);
   finally
-    List.Free;
-  end;
+  List.Free;
+end;
 
-  { is / as / inherited }
-  Obj := TDerived.Create;
-  try
-    if Obj is TDerived then
-      TDerived(Obj).Speak;
-    (Obj as TBase).Speak;
-  finally
-    Obj.Free;
-  end;
+{ is / as / inherited }
+Obj := TDerived.Create;
+try
+  if Obj is TDerived then
+  TDerived(Obj).Speak;
+  (Obj as TBase).Speak;
+finally
+Obj.Free;
+end;
 
-  { precedence / parens }
-  C := (A + B) * (A - B) div 2;
-  WriteLn(C);
+{ precedence / parens }
+C := (A + B) * (A - B) div 2;
+WriteLn(C);
 end.
